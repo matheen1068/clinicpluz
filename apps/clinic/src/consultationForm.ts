@@ -97,13 +97,27 @@ export function mergeRecoveredFields(snapshot: RecoverySnapshot, serverVitals: V
     note: { ...serverNote, ...snapshot.noteChanges },
   };
 }
+export interface FinalizeProblem { section: 'notes' | 'medicines'; text: string }
+/** Everything still missing before the visit can be finished, in the order the doctor fills it in. */
+export function finalizeProblems(note: ConsultationNote, medications: Medication[]): FinalizeProblem[] {
+  const problems: FinalizeProblem[] = [];
+  if (!note.assessment.trim()) problems.push({ section: 'notes', text: 'Assessment is empty' });
+  if (!note.plan.trim()) problems.push({ section: 'notes', text: 'Plan is empty' });
+  medications.forEach((medicine, index) => {
+    const missing: string[] = [];
+    if (!medicine.name.trim()) missing.push('name');
+    if (!medicine.dose.trim()) missing.push('dose');
+    if (!medicine.route.trim()) missing.push('route');
+    const timed = !!medicine.timing && medicine.timing.timesOfDay.length > 0;
+    if (medicine.frequency.trim() ? !!medicine.timing : !timed) missing.push('when to take it');
+    if (!medicine.duration.trim()) missing.push('duration');
+    if (!medicine.instructions.trim()) missing.push('instructions');
+    if (missing.length) problems.push({ section: 'medicines', text: `${medicine.name.trim() || `Medicine ${index + 1}`}: add ${missing.join(', ')}` });
+  });
+  return problems;
+}
 export function completeForFinalize(note: ConsultationNote, medications: Medication[]): boolean {
-  return note.assessment.trim().length > 0 && note.plan.trim().length > 0 &&
-    medications.every((medication) => medication.name.trim().length > 0 && medication.dose.trim().length > 0 &&
-      medication.route.trim().length > 0 &&
-      ((medication.frequency.trim().length > 0 && !medication.timing) ||
-        (medication.frequency.trim().length === 0 && !!medication.timing && medication.timing.timesOfDay.length > 0)) &&
-      medication.duration.trim().length > 0 && medication.instructions.trim().length > 0);
+  return finalizeProblems(note, medications).length === 0;
 }
 
 export interface FollowUpForm { date: string; purpose: string; bring: string }

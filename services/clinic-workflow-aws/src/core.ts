@@ -51,6 +51,9 @@ export interface WorkflowStore {
   getPatient(slug: string, id: string): Promise<Patient | null>;
   createPatient(slug: string, patient: Patient, nameKey: string, phoneKey: string, actorSub: string,
     contact: Pick<Patient, 'id' | 'phone'> | null): Promise<void>;
+  /** Replaces the list only if it still equals what the caller saw (null = never recorded). */
+  updatePatientAllergies(slug: string, patient: Patient, allergies: string[], nameKey: string, phoneKey: string,
+    actorSub: string, at: string): Promise<boolean>;
   listAppointments(slug: string, clinicDate: string): Promise<Appointment[]>;
   createAppointment(slug: string, appointment: Appointment): Promise<boolean>;
   getEncounter(slug: string, clinicDate: string, appointmentId: string): Promise<Encounter | null>;
@@ -350,7 +353,7 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
       try {
         if (!safeEqual(input.headers['x-clinicpluz-edge-key'] ?? '', config.edgeKey)) return result(403, { error: 'Forbidden' });
         if (input.headers.origin && input.headers.origin !== config.publicOrigin) return result(403, { error: 'Origin rejected' });
-        const match = /^\/api\/workflow\/clinics\/([a-z0-9-]+)\/(profile(?:\/logo(?:\/(?:prepare|complete))?)?|dashboard|daybook|doctors|patients(?:\/search)?|appointments(?:\/check-in)?|billing\/(?:config|episodes|read|consultation-fee\/read|consultation-charge|fulfillment(?:\/read)?|payments|receipt)|consultations(?:\/(?:read|vitals|draft|finalize|medicines\/search|history\/(?:list|detail)|prescriptions(?:\/read|\/email(?:\/preview)?)?))?)$/.exec(input.path);
+        const match = /^\/api\/workflow\/clinics\/([a-z0-9-]+)\/(profile(?:\/logo(?:\/(?:prepare|complete))?)?|dashboard|daybook|doctors|patients(?:\/search)?|appointments(?:\/check-in)?|billing\/(?:config|episodes|read|consultation-fee\/read|consultation-charge|fulfillment(?:\/read)?|payments|receipt)|consultations(?:\/(?:read|vitals|allergies|draft|finalize|medicines\/search|history\/(?:list|detail)|prescriptions(?:\/read|\/email(?:\/preview)?)?))?)$/.exec(input.path);
         if (!match || !slug(match[1])) return result(404, { error: 'Not found' });
         const clinicSlug = match[1];
         const endpoint = match[2];
@@ -401,7 +404,8 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           }
         } else if (isConsultation) {
           const vitalStaff = (member.role === 'receptionist' || member.role === 'clinic_admin') &&
-            (endpoint === 'consultations' || endpoint === 'consultations/read' || endpoint === 'consultations/vitals');
+            (endpoint === 'consultations' || endpoint === 'consultations/read' || endpoint === 'consultations/vitals' ||
+              endpoint === 'consultations/allergies');
           if (isPrescriptionEmail ? !PRESCRIPTION_EMAIL_ROLES.has(member.role) :
               isPrescriptionHandoff ? !PRESCRIPTION_ROLES.has(member.role) :
                 member.role !== 'nurse' && member.role !== 'doctor' && !vitalStaff) {
@@ -939,7 +943,7 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           const request = body(input, endpoint === 'consultations/draft' ? 18_000 : 4096);
           const action = endpoint.split('/')[1];
           const fields = ['appointmentId', 'clinicDate'];
-          const required = action === 'read' ? fields : [...fields, 'expectedRevision',
+          const required = action === 'read' ? fields : action === 'allergies' ? [...fields, 'allergies', 'expectedAllergies'] : [...fields, 'expectedRevision',
             ...(action === 'vitals' ? ['vitals'] : action === 'draft' ? ['note', 'medications'] : [])];
           if (!request || !hasOnly(request, required, action === 'draft' ? ['followUp'] : []) ||
               typeof request.appointmentId !== 'string' || !ID.test(request.appointmentId) ||
@@ -976,6 +980,23 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           };
           if (action === 'read') return result(200, consultationResponse(current,
             await currentProfile(store, clinic), patient, doctor, member.role));
+          if (action === 'allergies') {
+            // Patient-level fact, reached only through a visit this staff member may open.
+            const allergies = cleanAllergies(request.allergies);
+            const seen = request.expectedAllergies;
+            if (!allergies || (seen !== null && (!Array.isArray(seen) || seen.length > 10 ||
+                seen.some((item) => typeof item !== 'string')))) return result(400, { error: 'Invalid allergies' });
+            if (JSON.stringify(patient.allergies ?? null) !== JSON.stringify(seen)) {
+              return result(409, { error: 'Allergies changed; reload' });
+            }
+            const number = phone(patient.phone);
+            if (!number) return result(503, { error: 'Clinic record unavailable' });
+            const updated = await store.updatePatientAllergies(clinicSlug, patient, allergies,
+              nameIndex(patient.fullName), number.digits, session.sub, now().toISOString());
+            if (!updated) return result(409, { error: 'Allergies changed; reload' });
+            return result(200, consultationResponse(current, await currentProfile(store, clinic),
+              { ...patient, allergies }, doctor, member.role));
+          }
           if (typeof request.expectedRevision !== 'number' || !Number.isSafeInteger(request.expectedRevision) ||
               request.expectedRevision < 0 || request.expectedRevision > 1_000_000) {
             return result(400, { error: 'Invalid revision' });

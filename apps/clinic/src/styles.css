@@ -713,3 +713,12 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
 .form-info{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#e8f7f1;color:#0d403a;font-size:14px}
 .show-password{display:flex;align-items:center;gap:8px;font-size:14px;color:#46605c}
 .field small{display:block;margin-top:6px;color:#5d726e;font-size:12.5px}
+
+.allergy-editor .workflow-link{margin-top:8px}
+.allergy-form{margin-top:10px;display:grid;gap:10px}
+.allergy-form label{display:grid;gap:6px;font-weight:700;font-size:13px}
+.allergy-form input{width:100%;min-height:44px;padding:10px 12px;border:1px solid #bcd3cb;border-radius:9px;font:inherit;font-weight:500}
+.allergy-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.allergy-actions .workflow-link{margin:0}
+.finish-blockers{padding:14px 16px;border-radius:10px;color:#7a4a04;background:#fff4de;border:1px solid #efcf92}
+.finish-blockers ul{margin:8px 0 10px;padding-left:20px}.finish-blockers div{margin-top:10px}
+.allergy-actions .workflow-action,.finish-blockers .workflow-action{width:auto;margin:0}

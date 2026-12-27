@@ -108,7 +108,7 @@ const validDate = (value: unknown): value is string => {
 const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value)) && /^\d{4}-\d{2}-\d{2}T/.test(value) && /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 
 function path(slug: string, endpoint: string): string {
-  if (!validClinicSlug(slug) || !/^(?:consultations|consultations\/(?:read|vitals|draft|finalize|medicines\/search))(?:\?date=\d{4}-\d{2}-\d{2})?$/.test(endpoint)) {
+  if (!validClinicSlug(slug) || !/^(?:consultations|consultations\/(?:read|vitals|allergies|draft|finalize|medicines\/search))(?:\?date=\d{4}-\d{2}-\d{2})?$/.test(endpoint)) {
     throw new ConsultationApiError(null, 'Invalid consultation route');
   }
   return `/api/workflow/clinics/${slug}/${endpoint}`;
@@ -320,6 +320,13 @@ export async function saveVitals(slug: string, appointmentId: string, clinicDate
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0 || !validDate(clinicDate) || !validId(appointmentId)) throw new ConsultationApiError(null, 'Invalid vitals request');
   return parseEncounterResponse(await request(path(slug, 'consultations/vitals'), {
     method: 'POST', headers: csrfHeaders(csrfToken), body: JSON.stringify({ appointmentId, clinicDate, expectedRevision, vitals }),
+  }), slug, appointmentId, clinicDate);
+}
+/** Patient-level: replaces the allergy list ([] = asked, none known). Refused if someone changed it meanwhile. */
+export async function saveAllergies(slug: string, appointmentId: string, clinicDate: string, expectedAllergies: readonly string[] | null, allergies: string[], csrfToken: string): Promise<Encounter> {
+  if (!validDate(clinicDate) || !validId(appointmentId)) throw new ConsultationApiError(null, 'Invalid allergy request');
+  return parseEncounterResponse(await request(path(slug, 'consultations/allergies'), {
+    method: 'POST', headers: csrfHeaders(csrfToken), body: JSON.stringify({ appointmentId, clinicDate, expectedAllergies, allergies }),
   }), slug, appointmentId, clinicDate);
 }
 export async function saveDraft(slug: string, appointmentId: string, clinicDate: string, expectedRevision: number, note: ConsultationNote, medications: Medication[], csrfToken: string, followUp?: FollowUp | null): Promise<Encounter> {

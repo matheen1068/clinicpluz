@@ -5,9 +5,9 @@ import {
   type ConsultationNote, type ConsultationQueueItem, type Encounter, type Medication,
 } from './consultationApi';
 import FollowUpPlan, { formatDay } from './FollowUpPlan';
-import { completeForFinalize, emptyFollowUp, emptyMedication, emptyNote, followUpFormFrom, followUpPayload, followUpProblem, mergeRecoveredFields, parseVitalForm, snapshotEdits, VITAL_FIELDS, vitalFormFrom, type FollowUpForm, type RecoverySnapshot, type VitalForm } from './consultationForm';
+import { completeForFinalize, finalizeProblems, emptyFollowUp, emptyMedication, emptyNote, followUpFormFrom, followUpPayload, followUpProblem, mergeRecoveredFields, parseVitalForm, snapshotEdits, VITAL_FIELDS, vitalFormFrom, type FollowUpForm, type RecoverySnapshot, type VitalForm } from './consultationForm';
 import { pilotDateToday } from './workflowApi';
-import { AllergyBanner } from './AllergyBanner';
+import { AllergyEditor } from './AllergyEditor';
 import { MedicineEntry } from './MedicineEntry';
 import PatientHistory from './PatientHistory';
 import DoctorSchedule from './DoctorSchedule';
@@ -237,6 +237,9 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
           setEncounter(latest);
           resetForms(latest);
           setActionSuccess('This visit was updated by another staff member. The latest measurements are shown.');
+        } else if (JSON.stringify(latest.patient.allergies ?? null) !== JSON.stringify(currentEncounter.patient.allergies ?? null)) {
+          setEncounter((current) => current ? { ...current, patient: latest.patient } : current);
+          setActionSuccess('This patient’s allergies were updated by another staff member.');
         }
       } catch (error) {
         if (!controller.signal.aborted) handleAccessError(error, 'visit');
@@ -252,7 +255,7 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
-  }, [clinicSlug, csrfToken, selected?.appointmentId, selected?.clinicDate, encounter?.revision,
+  }, [clinicSlug, csrfToken, selected?.appointmentId, selected?.clinicDate, encounter?.revision, encounter?.patient.allergies,
     navigationRisk, pending, feePending, readLoading]);
 
   function writeError(error: unknown, kind: 'vitals' | 'draft' | 'finalize') {
@@ -382,7 +385,10 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
         {!selected ? <section className="workflow-card consultation-empty" role="status"><span className="workflow-step">02</span><h4>Select a visit</h4><p>Choose an existing appointment from the list to view or record its encounter.</p></section> : readLoading ? <section className="workflow-card consultation-empty" role="status"><h4>Loading encounter…</h4><p>Checking visit and staff access.</p></section> : readError || !encounter ? <><section className="workflow-card consultation-empty" role="alert"><h4 ref={readErrorRef} tabIndex={-1}>Encounter unavailable</h4><p>{readError || 'The encounter could not be verified.'}</p><button type="button" className="workflow-link" onClick={reloadEncounter}>Retry encounter</button></section>{recoverySnapshot && <RecoveryCopy snapshot={recoverySnapshot} doctorRole={doctorRole} canRestore={false} onRestore={restoreLocalEdits} onDiscard={() => setRecoverySnapshot(null)} />}</> : <>
           <section className="workflow-card consultation-identity" aria-labelledby="encounter-heading">
             <div className="consultation-identity-top"><div><span className="eyebrow">VISIT RECORD</span><h4 id="encounter-heading">{encounter.patient.fullName}</h4><p>{encounter.patient.ageYears} years at registration · {encounter.patient.sex} · {encounter.doctor.displayName}</p></div><span className={`consultation-status${encounter.status === 'finalized' ? ' is-final' : ''}`}>{encounter.status === 'finalized' ? 'Finalized' : encounter.revision === 0 ? 'Not started' : 'Draft'}</span></div>
-            <AllergyBanner allergies={encounter.patient.allergies} />
+            <AllergyEditor key={encounter.appointmentId} clinicSlug={clinicSlug} csrfToken={csrfToken} appointmentId={selected.appointmentId} clinicDate={selected.clinicDate}
+              allergies={encounter.patient.allergies ?? null} disabled={!!pending || feePending} onSessionLost={onSessionLost}
+              onSaved={(saved) => setEncounter((current) => current && current.appointmentId === saved.appointmentId
+                ? { ...current, patient: saved.patient } : current)} />
             <p className="consultation-meta">Appointment: {clinicTime(selected.startAt)} · Clinic date: {selected.clinicDate} · {encounter.clinic.displayName}</p>
             {encounter.status === 'finalized' && encounter.finalizedAt && <p className="consultation-meta">Finalized: {clinicTime(encounter.finalizedAt)}</p>}
             <button type="button" className="workflow-link consultation-refresh" onClick={reloadEncounter} disabled={!!pending || feePending}>Refresh visit</button>
@@ -437,7 +443,14 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
           </section>}
 
           {doctorRole && doctorSection === 'review' && encounter.status === 'draft' && encounter.note && <section className="workflow-card consultation-section consultation-finalize" aria-labelledby="finalize-heading"><div className="workflow-card-head"><div><span className="workflow-step">05</span><h4 id="finalize-heading">Finalize encounter</h4></div><p>Review saved consultation and prescription entries before finishing. Finalization is read-only afterward.</p></div>
-            {encounter.revision === 0 ? <p className="workflow-hint">Save a draft before finalizing.</p> : dirty ? <p className="workflow-hint">Save or discard unsaved changes before finalizing.</p> : !completeForFinalize(note, medications) ? <p className="workflow-hint">Assessment and plan are required. Each medicine needs a name, dose, route, duration, instructions, and either selected times or a custom frequency.</p> : !confirmFinal ? <button type="button" className="workflow-link consultation-finalize-start" onClick={() => setConfirmFinal(true)} disabled={!!pending || needsReload}>Review finalization</button> : <div className="consultation-confirm" role="group" aria-label="Confirm encounter finalization"><p>Finalize this saved draft for {encounter.patient.fullName}? You cannot edit it in this pilot. The server will confirm the final status.</p><div><button type="button" className="workflow-link" onClick={() => setConfirmFinal(false)}>Cancel</button><button ref={confirmButtonRef} type="button" className="workflow-action" onClick={handleFinalize} disabled={!!pending || needsReload}>{pending === 'finalize' ? 'Finalizing…' : 'Confirm finalization'}</button></div></div>}
+            {finalizeProblems(note, medications).length > 0 ? <div className="finish-blockers" role="status"><strong>Still needed before you can finish</strong>
+              {(['notes', 'medicines'] as const).map((section) => {
+                const items = finalizeProblems(note, medications).filter((item) => item.section === section);
+                return items.length > 0 && <div key={section}><ul>{items.map((item) => <li key={item.text}>{item.text}</li>)}</ul>
+                  <button type="button" className="workflow-action" disabled={!!pending || feePending} onClick={() => void goToStep(section, false)}>{section === 'notes' ? 'Go to consultation' : 'Go to prescription'}</button></div>;
+              })}
+            </div> : vitalDirty ? <div className="finish-blockers" role="status"><strong>The vitals have unsaved changes</strong><div><button type="button" className="workflow-action" onClick={() => void goToStep('vitals', false)}>Go to vitals</button></div></div>
+            : noteDirty || encounter.revision === 0 ? <div className="finish-blockers" role="status"><strong>Your latest changes aren’t saved yet</strong><div><button type="button" className="workflow-action" disabled={!!pending || needsReload} onClick={() => void saveDraftNow()}>{pending === 'draft' ? 'Saving…' : 'Save now'}</button></div></div> : !confirmFinal ? <button type="button" className="workflow-link consultation-finalize-start" onClick={() => setConfirmFinal(true)} disabled={!!pending || needsReload}>Finish this visit</button> : <div className="consultation-confirm" role="group" aria-label="Confirm encounter finalization"><p>Finalize this saved draft for {encounter.patient.fullName}? You cannot edit it in this pilot. The server will confirm the final status.</p><div><button type="button" className="workflow-link" onClick={() => setConfirmFinal(false)}>Cancel</button><button ref={confirmButtonRef} type="button" className="workflow-action" onClick={handleFinalize} disabled={!!pending || needsReload}>{pending === 'finalize' ? 'Finalizing…' : 'Confirm finalization'}</button></div></div>}
           </section>}
 
           {doctorSection === 'review' && printable && <section className="workflow-card consultation-section consultation-print-action"><div><h4>Finalized prescription</h4><p>Print the server-confirmed prescription for this synthetic pilot.</p></div><button type="button" className="workflow-action" onClick={() => window.print()}>Print prescription</button></section>}

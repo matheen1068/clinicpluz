@@ -319,6 +319,9 @@ Resources:
         ConsultationVitals:
           Type: HttpApi
           Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/consultations/vitals', Method: POST, PayloadFormatVersion: '2.0' }
+        ConsultationAllergies:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/consultations/allergies', Method: POST, PayloadFormatVersion: '2.0' }
         ConsultationDraft:
           Type: HttpApi
           Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/consultations/draft', Method: POST, PayloadFormatVersion: '2.0' }
