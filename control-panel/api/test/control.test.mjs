@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createControlApp, MODULES } from '../src/core.ts';
 import { fromHttpApiEvent } from '../src/http-api.ts';
-import { createAuthApp, ROLES as GREEN_ROLES } from '../../clinic-auth-aws/src/core.ts';
+import { createAuthApp, ROLES as GREEN_ROLES } from '../../../services/clinic-auth-aws/src/core.ts';
 
 const ORIGIN = 'https://example123.cloudfront.net';
 const ISSUER = 'https://cognito-idp.ap-south-1.amazonaws.com/operators';
@@ -83,10 +83,11 @@ class MemoryRepository {
     this.audits.push(audit);
     return true;
   }
-  async replaceStaff(staff, expected, requireInactiveClinic, audit) {
+  async getOffboarding() { return null; }
+  async replaceStaff(staff, expected, guard, audit) {
     const key = this.key(staff.clinicSlug, staff.username);
     if (this.staff.get(key)?.version !== expected) return false;
-    if (requireInactiveClinic && this.clinics.get(staff.clinicSlug)?.active !== false) return false;
+    if (guard && !guard.otherAdmin && this.clinics.get(staff.clinicSlug)?.active !== false) return false;
     this.staff.set(key, structuredClone(staff));
     this.audits.push(audit);
     return true;
@@ -532,12 +533,12 @@ test('operator invites staff by email: login is created, linked and activation t
   assert.ok(!JSON.stringify(repo.audits).includes('clinic.example'), 'email never reaches the audit log');
   const dup = await call('POST', '/api/control/clinics/goodwell/staff', { username: 'alice', email: 'b@clinic.example', displayName: 'A2', role: 'doctor' });
   assert.equal(dup.status, 409); assert.equal(dup.body.code, 'staff_exists');
-  assert.equal((await call('POST', '/api/control/clinics/goodwell/staff/alice/resend-invite')).status, 200);
+  assert.equal((await call('POST', '/api/control/clinics/goodwell/staff/alice/resend-invite', {})).status, 200);
   invited.get('goodwell.alice').pending = false;
-  assert.equal((await call('POST', '/api/control/clinics/goodwell/staff/alice/resend-invite')).status, 409);
-  assert.equal((await call('POST', '/api/control/clinics/goodwell/staff/nobody/resend-invite')).status, 404);
+  assert.equal((await call('POST', '/api/control/clinics/goodwell/staff/alice/resend-invite', {})).status, 409);
+  assert.equal((await call('POST', '/api/control/clinics/goodwell/staff/nobody/resend-invite', {})).status, 404);
   const active = await call('PATCH', '/api/control/clinics/goodwell/state', { expectedVersion: 1, active: true, adminUsername: 'alice' });
   assert.equal(active.status, 200);
-  assert.deepEqual(repo.audits.map((event) => event.action).slice(-2), ['staff.invited', 'clinic.state_changed']);
+  assert.deepEqual(repo.audits.map((event) => event.action).slice(-2), ['staff.invite_resent', 'clinic.state_changed']);
   assert.deepEqual(removed, []);
 });

@@ -1,16 +1,19 @@
 {
   "name": "@clinicpluz/staging-control-panel-api",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node --experimental-transform-types --test test/*.test.mjs",
+    "test:aws": "node --experimental-transform-types --test test/full.aws.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.900.0",
-    "@aws-sdk/client-dynamodb": "^3.900.0"
+    "@aws-sdk/client-dynamodb": "^3.900.0",
+    "@aws-sdk/client-lambda": "^3.900.0",
+    "@aws-sdk/client-s3": "^3.900.0"
   },
   "devDependencies": {
     "@types/node": "^22.18.1",

@@ -1,7 +1,8 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
+import { LambdaClient } from '@aws-sdk/client-lambda';
 import { createControlApp } from './src/core.js';
-import { DynamoControlRepository, CognitoStaffLookup } from './src/aws.js';
+import { DynamoControlRepository, CognitoStaffLookup, LambdaDeletionStarter } from './src/aws.js';
 import { fromHttpApiEvent, invalidHttpApiEvent, type HttpApiEvent } from './src/http-api.js';
 
 function required(name: string): string {
@@ -19,6 +20,7 @@ function initialize() {
     { publicOrigin: required('PUBLIC_ORIGIN'), operatorIssuer: required('OPERATOR_ISSUER'),
       operatorClientId: required('OPERATOR_CLIENT_ID'), allowedOperatorSubs: allowed,
       cursorSigningKey: required('CURSOR_SIGNING_KEY') },
+    new LambdaDeletionStarter(new LambdaClient({}), required('DELETION_FUNCTION')),
   );
 }
 

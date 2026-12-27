@@ -20,6 +20,12 @@ Parameters:
   StaffUserPoolArn:
     Type: String
     Description: ARN of the same clinic staff user pool
+  ClinicalTableName:
+    Type: String
+    Description: ClinicalTableName output from the clinic-workflow-aws stack; used only by the deletion function
+  ClinicLogoBucketName:
+    Type: String
+    Description: ClinicLogoBucket resource of the clinic-workflow-aws stack; used only by the deletion function
   AllowedOperatorSubs:
     Type: String
     Description: Comma-separated Cognito sub UUIDs for up to five separately provisioned platform operators
@@ -84,8 +90,8 @@ Resources:
     Properties:
       StageName: '$default'
       DefaultRouteSettings:
-        ThrottlingBurstLimit: 10
-        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
       Auth:
         DefaultAuthorizer: OperatorJwt
         Authorizers:
@@ -103,8 +109,8 @@ Resources:
       Handler: handler.handler
       Runtime: nodejs22.x
       Architectures: [arm64]
-      MemorySize: 256
-      Timeout: 10
+      MemorySize: 512
+      Timeout: 25
       Environment:
         Variables:
           AUTH_TABLE: !Ref AuthTableName
@@ -114,6 +120,7 @@ Resources:
           OPERATOR_CLIENT_ID: !Ref OperatorPoolClient
           ALLOWED_OPERATOR_SUBS: !Ref AllowedOperatorSubs
           CURSOR_SIGNING_KEY: !Ref CursorSigningKey
+          DELETION_FUNCTION: !Ref DeletionFunction
       Policies:
         - Statement:
             - Effect: Allow
@@ -121,7 +128,7 @@ Resources:
               Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AuthTableName}
               Condition:
                 'ForAllValues:StringLike':
-                  'dynamodb:LeadingKeys': ['CLINIC#*', 'CUSTOMER#*', 'CONTROL#CUSTOMERS', 'CONTROL#BRANCHES', 'AUDIT#*']
+                  'dynamodb:LeadingKeys': ['CLINIC#*', 'CUSTOMER#*', 'CONTROL#CUSTOMERS', 'CONTROL#BRANCHES', 'CONTROL#ACTIVITY', 'CONTROL#OFFBOARDING', 'CONTROL#DELETED', 'AUDIT#*']
                 'Null':
                   'dynamodb:LeadingKeys': 'false'
             - Effect: Allow
@@ -129,12 +136,25 @@ Resources:
               Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AuthTableName}
               Condition:
                 'ForAllValues:StringLike':
-                  'dynamodb:LeadingKeys': ['CLINIC#*', 'CUSTOMER#*', 'CONTROL#CUSTOMERS', 'CONTROL#BRANCHES', 'AUDIT#*']
+                  'dynamodb:LeadingKeys': ['CLINIC#*', 'CUSTOMER#*', 'CONTROL#CUSTOMERS', 'CONTROL#BRANCHES', 'CONTROL#ACTIVITY', 'CONTROL#OFFBOARDING', 'CONTROL#DELETED', 'AUDIT#*']
                 'Null':
                   'dynamodb:LeadingKeys': 'false'
             - Effect: Allow
-              Action: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser', 'cognito-idp:AdminDeleteUser']
+              Action: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser', 'cognito-idp:AdminDeleteUser',
+                'cognito-idp:AdminSetUserPassword', 'cognito-idp:AdminUpdateUserAttributes']
               Resource: !Ref StaffUserPoolArn
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt DeletionFunction.Arn
+            # Deleting directory rows is limited to these partitions; clinic and history rows are never deleted here.
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AuthTableName}
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['CUSTOMER#*', 'CONTROL#CUSTOMERS', 'CONTROL#OFFBOARDING']
+                'Null':
+                  'dynamodb:LeadingKeys': 'false'
       Events:
         CreateCustomer:
           Type: HttpApi
@@ -196,6 +216,51 @@ Resources:
         ResendStaffInvite:
           Type: HttpApi
           Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/staff/{username}/resend-invite', Method: POST, PayloadFormatVersion: '2.0' }
+        Overview:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/overview', Method: GET, PayloadFormatVersion: '2.0' }
+        ListPeople:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/people', Method: GET, PayloadFormatVersion: '2.0' }
+        ListActivity:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/activity', Method: GET, PayloadFormatVersion: '2.0' }
+        Onboard:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/onboarding', Method: POST, PayloadFormatVersion: '2.0' }
+        RenameCustomer:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/customers/{customerId}', Method: PATCH, PayloadFormatVersion: '2.0' }
+        RemoveCustomer:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/customers/{customerId}', Method: POST, PayloadFormatVersion: '2.0' }
+        ClinicDetails:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/details', Method: PATCH, PayloadFormatVersion: '2.0' }
+        ClinicActivity:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/activity', Method: GET, PayloadFormatVersion: '2.0' }
+        ClinicLogins:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/logins', Method: GET, PayloadFormatVersion: '2.0' }
+        StartOffboarding:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/offboarding', Method: POST, PayloadFormatVersion: '2.0' }
+        CancelOffboarding:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/offboarding/cancel', Method: POST, PayloadFormatVersion: '2.0' }
+        DeleteClinic:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/offboarding/delete', Method: POST, PayloadFormatVersion: '2.0' }
+        ResetStaffPassword:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/staff/{username}/reset-password', Method: POST, PayloadFormatVersion: '2.0' }
+        ChangeStaffEmail:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/staff/{username}/email', Method: POST, PayloadFormatVersion: '2.0' }
+        RemoveStaff:
+          Type: HttpApi
+          Properties: { ApiId: !Ref ControlApi, Path: '/api/control/clinics/{slug}/staff/{username}/remove', Method: POST, PayloadFormatVersion: '2.0' }
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -206,6 +271,82 @@ Resources:
         Target: es2022
         Minify: true
         Sourcemap: false
+
+  # Permanently deletes one off-boarded clinic. Its role can find and delete clinical rows by key, never read them.
+  DeletionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub clinicpluz-${StageName}-clinic-deletion
+      CodeUri: .
+      Handler: deletion.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 900
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Environment:
+        Variables:
+          AUTH_TABLE: !Ref AuthTableName
+          CLINICAL_TABLE: !Ref ClinicalTableName
+          LOGO_BUCKET: !Ref ClinicLogoBucketName
+          STAFF_USER_POOL_ID: !Ref StaffUserPoolId
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem']
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AuthTableName}
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['CLINIC#*', 'CUSTOMER#*', 'CONTROL#BRANCHES', 'CONTROL#ACTIVITY', 'CONTROL#OFFBOARDING', 'CONTROL#DELETED', 'AUDIT#*']
+                'Null':
+                  'dynamodb:LeadingKeys': 'false'
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ClinicalTableName}
+              Condition:
+                'ForAllValues:StringEquals':
+                  'dynamodb:Attributes': [pk, sk]
+                'Null':
+                  'dynamodb:Attributes': 'false'
+                StringEquals:
+                  'dynamodb:Select': SPECIFIC_ATTRIBUTES
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ClinicalTableName}
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['CLINIC#*']
+                'Null':
+                  'dynamodb:LeadingKeys': 'false'
+                StringEqualsIfExists:
+                  'dynamodb:ReturnValues': NONE
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub arn:${AWS::Partition}:s3:::${ClinicLogoBucketName}
+              Condition:
+                StringLike: { 's3:prefix': 'clinics/*' }
+            - Effect: Allow
+              Action: s3:DeleteObject
+              Resource: !Sub arn:${AWS::Partition}:s3:::${ClinicLogoBucketName}/clinics/*
+            - Effect: Allow
+              Action: cognito-idp:AdminDeleteUser
+              Resource: !Ref StaffUserPoolArn
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [deletion.ts]
+        Format: cjs
+        OutExtension: ['.js=.cjs']
+        Target: es2022
+        Minify: true
+        Sourcemap: false
+
+  DeletionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/clinicpluz-${StageName}-clinic-deletion
+      RetentionInDays: 90
 
   ControlLogGroup:
     Type: AWS::Logs::LogGroup

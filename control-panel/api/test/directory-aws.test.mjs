@@ -14,8 +14,13 @@ const cognitoStub = `
   export class AdminGetUserCommand { constructor(input) { this.input = input; } }
   export class AdminCreateUserCommand { constructor(input) { this.input = input; } }
   export class AdminDeleteUserCommand { constructor(input) { this.input = input; } }
+  export class AdminSetUserPasswordCommand { constructor(input) { this.input = input; } }
+  export class AdminUpdateUserAttributesCommand { constructor(input) { this.input = input; } }
 `;
 registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier === '@aws-sdk/client-lambda') {
+    return { url: 'data:text/javascript,export class LambdaClient {} export class InvokeCommand {}', shortCircuit: true };
+  }
   if (specifier === '@aws-sdk/client-dynamodb') {
     return { url: `data:text/javascript,${encodeURIComponent(dynamoStub)}`, shortCircuit: true };
   }
@@ -96,7 +101,7 @@ test('customer and branch creation condition every uniqueness key in one transac
 
   assert.equal(await repo.createCustomer(customer, audit('customer-1', `CUSTOMER#${CUSTOMER}`, 'customer.created')), true);
   const customerWrites = transactions[0];
-  assert.equal(customerWrites.length, 3);
+  assert.equal(customerWrites.length, 4);
   assert.deepEqual(customerWrites.slice(0, 2).map(({ Put }) => key(Put.Item)),
     [`CUSTOMER#${CUSTOMER}\0META`, `CONTROL#CUSTOMERS\0NAME#goodwell group#${CUSTOMER}`]);
   assert.ok(customerWrites.every(({ Put }) => Put.TableName === TABLE &&
@@ -105,14 +110,16 @@ test('customer and branch creation condition every uniqueness key in one transac
   assert.equal(await repo.createBranch(branch, entitlements,
     audit('branch-1', branch.slug, 'branch.created')), true);
   const writes = transactions[1];
-  assert.equal(writes.length, 6);
+  assert.equal(writes.length, 8);
+  assert.equal(key(writes[1].ConditionCheck.Key), 'CONTROL#DELETED\0SLUG#goodwell-north');
+  writes.splice(1, 1);
   assert.equal(writes[0].ConditionCheck.Key.pk.S, `CUSTOMER#${CUSTOMER}`);
   assert.equal(writes[0].ConditionCheck.Key.sk.S, 'META');
   assert.equal(writes[0].ConditionCheck.ExpressionAttributeValues[':id'].S, CUSTOMER);
   assert.deepEqual(writes.slice(1).map(({ Put }) => key(Put.Item)), [
     'CLINIC#goodwell-north\0META', 'CLINIC#goodwell-north\0ENTITLEMENTS',
     `CUSTOMER#${CUSTOMER}\0BRANCH#north wing`, 'CONTROL#BRANCHES\0SLUG#goodwell-north',
-    'AUDIT#goodwell-north\0' + `${AT}#branch-1`,
+    'AUDIT#goodwell-north\0' + `${AT}#branch-1`, 'CONTROL#ACTIVITY\0' + `${AT}#branch-1`,
   ]);
   assert.ok(writes.slice(1).every(({ Put }) => Put.TableName === TABLE &&
     Put.ConditionExpression === 'attribute_not_exists(pk)'));
@@ -125,12 +132,12 @@ test('customer and branch creation condition every uniqueness key in one transac
     branchName: ' NORTH wing ' }, { ...entitlements, clinicSlug: 'goodwell-south' },
   audit('branch-2', 'goodwell-south', 'branch.created')), false);
   assert.deepEqual(committed, before);
-  assert.equal(transactions[2][3].Put.Item.sk.S, 'BRANCH#north wing');
+  assert.equal(transactions[2][4].Put.Item.sk.S, 'BRANCH#north wing');
   assert.equal(await repo.createBranch({ ...branch, customerId: OTHER_CUSTOMER,
     branchName: 'South Wing' }, entitlements,
   audit('branch-3', branch.slug, 'branch.created')), false);
   assert.deepEqual(committed, before);
-  assert.equal(transactions[3][1].Put.Item.pk.S, 'CLINIC#goodwell-north');
+  assert.equal(transactions[3][2].Put.Item.pk.S, 'CLINIC#goodwell-north');
 });
 
 test('directory pages use only bounded strongly consistent partition queries with scoped cursors', async () => {
@@ -201,7 +208,9 @@ test('branch state transaction updates canonical and both directory statuses at 
   const active = { ...branch, active: true, version: 2 };
   assert.equal(await repo.setClinicState(active, 1, 'alice',
     audit('state-1', branch.slug, 'clinic.state_changed')), true);
-  assert.equal(transaction.length, 5);
+  assert.equal(transaction.length, 7);
+  assert.equal(key(transaction[1].ConditionCheck.Key), 'CONTROL#OFFBOARDING\0SLUG#goodwell-north');
+  transaction.splice(1, 1);
   assert.equal(transaction[0].ConditionCheck.Key.pk.S, 'CLINIC#goodwell-north');
   assert.equal(transaction[0].ConditionCheck.Key.sk.S, 'STAFF#alice');
   assert.deepEqual(transaction.slice(1, 4).map(({ Update }) => key(Update.Key)), [
@@ -245,7 +254,7 @@ test('legacy adoption preserves active clinic and reviewed modules while adding 
     displayName: 'Goodwell Clinic', active: true, version: 1 };
   assert.equal(await repo.adoptLegacyBranch(adopted, modules,
     audit('adopt-1', 'goodwell', 'branch.legacy_adopted')), true);
-  assert.equal(transaction.length, 6);
+  assert.equal(transaction.length, 7);
   assert.equal(transaction[0].ConditionCheck.Key.pk.S, `CUSTOMER#${CUSTOMER}`);
   assert.equal(transaction[1].Update.Key.pk.S, 'CLINIC#goodwell');
   assert.equal(transaction[1].Update.ExpressionAttributeValues[':active'].BOOL, true);

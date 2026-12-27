@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["handler.ts", "src/**/*.ts"]
+  "include": ["handler.ts", "deletion.ts", "src/**/*.ts"]
 }

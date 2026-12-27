@@ -1,22 +1,26 @@
 import {
   DynamoDBClient, GetItemCommand, QueryCommand, TransactWriteItemsCommand, type AttributeValue,
 } from '@aws-sdk/client-dynamodb';
-import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminCreateUserCommand, AdminDeleteUserCommand } from '@aws-sdk/client-cognito-identity-provider';
+import { CognitoIdentityProviderClient, AdminGetUserCommand, AdminCreateUserCommand, AdminDeleteUserCommand,
+  AdminSetUserPasswordCommand, AdminUpdateUserAttributesCommand } from '@aws-sdk/client-cognito-identity-provider';
+import { LambdaClient, InvokeCommand } from '@aws-sdk/client-lambda';
+import { randomInt } from 'node:crypto';
 import {
-  MODULES, ROLES, type AuditEvent, type ClinicRecord, type ControlRepository,
+  MODULES, ROLES, type ActivityRecord, type AdminGuard, type DeletedClinic, type DeletionStarter, type LoginInfo, type OffboardingRecord, type AuditEvent, type ClinicRecord, type ControlRepository,
   type BranchRecord, type CustomerRecord, type Entitlements, type EntitlementsRecord, type Page,
   type Role, type StaffIdentity, type StaffRecord, type DiagnosticChangePage,
   type ProfileAccessRecord,
 } from './core.js';
 
 type Item = Record<string, AttributeValue>;
+type Writes = NonNullable<ConstructorParameters<typeof TransactWriteItemsCommand>[0]['TransactItems']>;
 const s = (value: string): AttributeValue => ({ S: value });
 const n = (value: number): AttributeValue => ({ N: String(value) });
 const b = (value: boolean): AttributeValue => ({ BOOL: value });
 const nameKey = (value: string): string => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const DIAGNOSTIC_ACTIONS = new Set([
   'branch.created', 'branch.legacy_adopted', 'clinic.state_changed',
-  'staff.created', 'staff.updated', 'modules.replaced',
+  'staff.created', 'staff.invited', 'staff.updated', 'staff.removed', 'modules.replaced',
   'profile_access.replaced',
 ]);
 function string(item: Item, field: string): string {
@@ -47,7 +51,10 @@ function parseModules(item: Item): Entitlements {
   if (Object.keys(map).some((name) => !MODULES.includes(name as (typeof MODULES)[number]))) {
     throw new Error('Unknown entitlement');
   }
-  return Object.fromEntries(MODULES.map((name) => [name, map[name] === undefined ? false : boolean(map, name)])) as Entitlements;
+  const modules = Object.fromEntries(MODULES.map((name) => [name, map[name] === undefined ? false : boolean(map, name)])) as Entitlements;
+  // Clinics saved before the pharmacy switch existed had a pharmacy whenever billing and visits were on.
+  if (map.pharmacy === undefined) modules.pharmacy = modules.billing && modules.consultations;
+  return modules;
 }
 function auditItem(audit: AuditEvent): Item {
   return {
@@ -56,6 +63,22 @@ function auditItem(audit: AuditEvent): Item {
     changes: { M: Object.fromEntries(Object.entries(audit.changes).map(([key, value]) =>
       [key, typeof value === 'boolean' ? b(value) : typeof value === 'number' ? n(value) : s(value)])) },
   };
+}
+function activity(item: Item): ActivityRecord {
+  const map = (item.changes as { M?: Item } | undefined)?.M ?? {};
+  const changes = Object.fromEntries(Object.entries(map).map(([key, value]) => {
+    const raw = value as { S?: string; N?: string; BOOL?: boolean };
+    return [key, raw.BOOL ?? (raw.N === undefined ? raw.S ?? '' : Number(raw.N))];
+  }));
+  const at = string(item, 'at');
+  return { id: string(item, 'sk').slice(at.length + 1), scope: optionalString(item, 'scope') ?? string(item, 'pk').slice(6),
+    at, actorSub: string(item, 'actorSub'), action: string(item, 'action'), target: string(item, 'target'), changes };
+}
+function offboarding(item: Item): OffboardingRecord {
+  const status = string(item, 'status');
+  if (status !== 'waiting' && status !== 'deleting' && status !== 'failed') throw new Error('Invalid offboarding status');
+  return { slug: string(item, 'slug'), status, requestedAt: string(item, 'requestedAt'),
+    deleteAfter: string(item, 'deleteAfter'), startedAt: optionalString(item, 'startedAt') ?? null, version: integer(item, 'version') };
 }
 function customer(item: Item): CustomerRecord {
   const value = { id: string(item, 'id'), displayName: string(item, 'displayName'),
@@ -97,6 +120,30 @@ export class DynamoControlRepository implements ControlRepository {
       throw error;
     }
   }
+  /** One row in the clinic's own history and one in the shared activity feed, in the same transaction as the change. */
+  private log(audit: AuditEvent): Writes {
+    const item = auditItem(audit);
+    return [item, { ...item, pk: s('CONTROL#ACTIVITY'), scope: s(audit.clinicSlug) }].map((Item) => (
+      { Put: { TableName: this.table, Item, ConditionExpression: 'attribute_not_exists(pk)' } }));
+  }
+  private branchKeys(clinic: ClinicRecord): { pk: string; sk: string }[] {
+    return clinic.customerId && clinic.branchName ? [
+      { pk: `CUSTOMER#${clinic.customerId}`, sk: `BRANCH#${nameKey(clinic.branchName)}` },
+      { pk: 'CONTROL#BRANCHES', sk: `SLUG#${clinic.slug}` },
+    ] : [];
+  }
+  private stateWrites(clinic: ClinicRecord, expectedVersion: number): Writes {
+    return [{ pk: `CLINIC#${clinic.slug}`, sk: 'META' }, ...this.branchKeys(clinic)].map((key) => ({ Update: {
+      TableName: this.table, Key: { pk: s(key.pk), sk: s(key.sk) },
+      UpdateExpression: 'SET #active = :active, #version = :next',
+      ConditionExpression: '#slug = :slug AND #version = :expected' + (clinic.customerId ? ' AND #customerId = :customer' : ''),
+      ExpressionAttributeNames: { '#active': 'active', '#version': 'version', '#slug': 'slug',
+        ...(clinic.customerId ? { '#customerId': 'customerId' } : {}) },
+      ExpressionAttributeValues: { ':active': b(clinic.active), ':next': n(clinic.version),
+        ':expected': n(expectedVersion), ':slug': s(clinic.slug),
+        ...(clinic.customerId ? { ':customer': s(clinic.customerId) } : {}) },
+    } }));
+  }
   private async page<T>(pk: string, prefix: string, after: string | null,
     parse: (item: Item) => T): Promise<Page<T>> {
     if (after !== null && !after.startsWith(prefix)) throw new Error('Invalid directory cursor');
@@ -132,16 +179,37 @@ export class DynamoControlRepository implements ControlRepository {
       return record;
     });
   }
+  private customerPuts(value: CustomerRecord): Writes {
+    const fields = { id: s(value.id), displayName: s(value.displayName), createdAt: s(value.createdAt), version: n(value.version) };
+    return [{ pk: `CUSTOMER#${value.id}`, sk: 'META' }, this.customerNameKey(value)].map((key) => ({ Put: {
+      TableName: this.table, Item: { pk: s(key.pk), sk: s(key.sk), ...fields }, ConditionExpression: 'attribute_not_exists(pk)' } }));
+  }
+  private customerNameKey(value: CustomerRecord): { pk: string; sk: string } {
+    return { pk: 'CONTROL#CUSTOMERS', sk: `NAME#${nameKey(value.displayName)}#${value.id}` };
+  }
   async createCustomer(value: CustomerRecord, audit: AuditEvent): Promise<boolean> {
-    const fields = { id: s(value.id), displayName: s(value.displayName),
-      createdAt: s(value.createdAt), version: n(value.version) };
+    return this.transact([...this.customerPuts(value), ...this.log(audit)]);
+  }
+  async renameCustomer(previous: CustomerRecord, updated: CustomerRecord, audit: AuditEvent): Promise<boolean> {
+    const [before, after] = [this.customerNameKey(previous), this.customerNameKey(updated)];
+    const fields = { id: s(updated.id), displayName: s(updated.displayName), createdAt: s(updated.createdAt), version: n(updated.version) };
+    const sameVersion = { ConditionExpression: '#version = :expected', ExpressionAttributeNames: { '#version': 'version' },
+      ExpressionAttributeValues: { ':expected': n(previous.version) } };
     return this.transact([
-      { Put: { TableName: this.table, Item: { pk: s(`CUSTOMER#${value.id}`), sk: s('META'), ...fields },
-        ConditionExpression: 'attribute_not_exists(pk)' } },
-      { Put: { TableName: this.table, Item: { pk: s('CONTROL#CUSTOMERS'),
-        sk: s(`NAME#${nameKey(value.displayName)}#${value.id}`), ...fields },
-      ConditionExpression: 'attribute_not_exists(pk)' } },
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
+      { Put: { TableName: this.table, Item: { pk: s(`CUSTOMER#${updated.id}`), sk: s('META'), ...fields }, ...sameVersion } },
+      ...(before.sk === after.sk
+        ? [{ Put: { TableName: this.table, Item: { pk: s(after.pk), sk: s(after.sk), ...fields }, ...sameVersion } }]
+        : [{ Delete: { TableName: this.table, Key: { pk: s(before.pk), sk: s(before.sk) }, ...sameVersion } },
+          { Put: { TableName: this.table, Item: { pk: s(after.pk), sk: s(after.sk), ...fields }, ConditionExpression: 'attribute_not_exists(pk)' } }]),
+      ...this.log(audit),
+    ]);
+  }
+  async deleteCustomer(value: CustomerRecord, audit: AuditEvent): Promise<boolean> {
+    return this.transact([
+      ...[{ pk: `CUSTOMER#${value.id}`, sk: 'META' }, this.customerNameKey(value)].map((key) => ({ Delete: {
+        TableName: this.table, Key: { pk: s(key.pk), sk: s(key.sk) }, ConditionExpression: '#version = :expected',
+        ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':expected': n(value.version) } } })),
+      ...this.log(audit),
     ]);
   }
   async getCustomerBranch(customerId: string, branchNameKey: string): Promise<BranchRecord | null> {
@@ -169,13 +237,17 @@ export class DynamoControlRepository implements ControlRepository {
       return record;
     });
   }
-  async createBranch(value: BranchRecord, entitlements: EntitlementsRecord, audit: AuditEvent): Promise<boolean> {
+  async createBranch(value: BranchRecord, entitlements: EntitlementsRecord, audit: AuditEvent,
+    newCustomer: CustomerRecord | null = null): Promise<boolean> {
     const fields = branchFields(value);
     return this.transact([
-      { ConditionCheck: { TableName: this.table,
+      ...(newCustomer ? this.customerPuts(newCustomer) : [{ ConditionCheck: { TableName: this.table,
         Key: { pk: s(`CUSTOMER#${value.customerId}`), sk: s('META') },
         ConditionExpression: '#id = :id', ExpressionAttributeNames: { '#id': 'id' },
-        ExpressionAttributeValues: { ':id': s(value.customerId) } } },
+        ExpressionAttributeValues: { ':id': s(value.customerId) } } }]),
+      // A deleted clinic's web name stays retired, so old links and logins cannot reach a new clinic.
+      { ConditionCheck: { TableName: this.table, Key: { pk: s('CONTROL#DELETED'), sk: s(`SLUG#${value.slug}`) },
+        ConditionExpression: 'attribute_not_exists(pk)' } },
       { Put: { TableName: this.table, Item: {
         pk: s(`CLINIC#${value.slug}`), sk: s('META'), ...fields,
       }, ConditionExpression: 'attribute_not_exists(pk)' } },
@@ -189,7 +261,7 @@ export class DynamoControlRepository implements ControlRepository {
       { Put: { TableName: this.table, Item: {
         pk: s('CONTROL#BRANCHES'), sk: s(`SLUG#${value.slug}`), ...fields,
       }, ConditionExpression: 'attribute_not_exists(pk)' } },
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
+      ...this.log(audit),
     ]);
   }
   async adoptLegacyBranch(value: BranchRecord, entitlements: EntitlementsRecord, audit: AuditEvent): Promise<boolean> {
@@ -236,7 +308,7 @@ export class DynamoControlRepository implements ControlRepository {
       { Put: { TableName: this.table, Item: {
         pk: s('CONTROL#BRANCHES'), sk: s(`SLUG#${value.slug}`), ...fields,
       }, ConditionExpression: 'attribute_not_exists(pk)' } },
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
+      ...this.log(audit),
     ]);
   }
   async getClinic(slug: string): Promise<ClinicRecord | null> {
@@ -259,6 +331,7 @@ export class DynamoControlRepository implements ControlRepository {
       clinicSlug: slug, username, cognitoUsername: string(item, 'cognitoUsername'),
       sub: string(item, 'sub'), displayName: string(item, 'displayName'), role,
       active: boolean(item, 'active'), version: recordVersion(item),
+      ...(item.removedAt ? { removed: true } : {}),
     };
   }
   async listStaff(slug: string, after: string | null): Promise<Page<StaffRecord>> {
@@ -271,7 +344,7 @@ export class DynamoControlRepository implements ControlRepository {
       if (!ROLES.includes(role)) throw new Error('Invalid staff role');
       return { clinicSlug: slug, username, cognitoUsername: string(item, 'cognitoUsername'),
         sub: string(item, 'sub'), displayName: string(item, 'displayName'), role,
-        active: boolean(item, 'active'), version: recordVersion(item) };
+        active: boolean(item, 'active'), version: recordVersion(item), ...(item.removedAt ? { removed: true } : {}) };
     });
   }
   async getEntitlements(slug: string): Promise<EntitlementsRecord | null> {
@@ -308,7 +381,7 @@ export class DynamoControlRepository implements ControlRepository {
         Key: { pk: s(`CLINIC#${record.clinicSlug}`), sk: s('META') },
         ConditionExpression: 'attribute_exists(pk)' } },
       write,
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
+      ...this.log(audit),
     ]);
   }
   async listRecentChanges(slug: string, from: string, to: string): Promise<DiagnosticChangePage> {
@@ -344,31 +417,34 @@ export class DynamoControlRepository implements ControlRepository {
         cognitoUsername: s(staff.cognitoUsername), sub: s(staff.sub), displayName: s(staff.displayName),
         role: s(staff.role), active: b(staff.active), version: n(1),
       }, ConditionExpression: 'attribute_not_exists(pk)' } },
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
+      ...this.log(audit),
     ]);
   }
-  async replaceStaff(staff: StaffRecord, expectedVersion: number, requireInactiveClinic: boolean, audit: AuditEvent): Promise<boolean> {
-    const items: NonNullable<ConstructorParameters<typeof TransactWriteItemsCommand>[0]['TransactItems']> = [];
-    if (requireInactiveClinic) items.push({ ConditionCheck: {
-      TableName: this.table, Key: { pk: s(`CLINIC#${staff.clinicSlug}`), sk: s('META') },
-      ConditionExpression: '#slug = :slug AND #active = :false',
-      ExpressionAttributeNames: { '#slug': 'slug', '#active': 'active' },
-      ExpressionAttributeValues: { ':slug': s(staff.clinicSlug), ':false': b(false) },
-    } });
-    items.push(
-      { Update: { TableName: this.table, Key: { pk: s(`CLINIC#${staff.clinicSlug}`), sk: s(`STAFF#${staff.username}`) },
-        UpdateExpression: 'SET #name = :name, #role = :role, #active = :active, #version = :next',
-        ConditionExpression: '#clinicSlug = :slug AND ' +
+  async replaceStaff(staff: StaffRecord, expectedVersion: number, guard: AdminGuard | null, audit: AuditEvent): Promise<boolean> {
+    const pk = s(`CLINIC#${staff.clinicSlug}`);
+    return this.transact([
+      ...(!guard ? [] : guard.otherAdmin ? [this.adminCheck(staff.clinicSlug, guard.otherAdmin)] : [{ ConditionCheck: {
+        TableName: this.table, Key: { pk, sk: s('META') }, ConditionExpression: '#active = :false',
+        ExpressionAttributeNames: { '#active': 'active' }, ExpressionAttributeValues: { ':false': b(false) } } }]),
+      { Update: { TableName: this.table, Key: { pk, sk: s(`STAFF#${staff.username}`) },
+        UpdateExpression: 'SET #name = :name, #role = :role, #active = :active, #version = :next' + (staff.removed ? ', removedAt = :at' : ''),
+        ConditionExpression: '#clinicSlug = :slug AND attribute_not_exists(removedAt) AND ' +
           (expectedVersion === 1 ? '(#version = :expected OR attribute_not_exists(#version))' : '#version = :expected'),
         ExpressionAttributeNames: { '#name': 'displayName', '#role': 'role', '#active': 'active',
           '#version': 'version', '#clinicSlug': 'clinicSlug' },
         ExpressionAttributeValues: {
           ':name': s(staff.displayName), ':role': s(staff.role), ':active': b(staff.active),
           ':next': n(staff.version), ':expected': n(expectedVersion), ':slug': s(staff.clinicSlug),
+          ...(staff.removed ? { ':at': s(audit.at) } : {}),
         } } },
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
-    );
-    return this.transact(items);
+      ...this.log(audit),
+    ]);
+  }
+  private adminCheck(slug: string, username: string): Writes[number] {
+    return { ConditionCheck: { TableName: this.table, Key: { pk: s(`CLINIC#${slug}`), sk: s(`STAFF#${username}`) },
+      ConditionExpression: '#clinicSlug = :slug AND #role = :admin AND #active = :true',
+      ExpressionAttributeNames: { '#clinicSlug': 'clinicSlug', '#role': 'role', '#active': 'active' },
+      ExpressionAttributeValues: { ':slug': s(slug), ':admin': s('clinic_admin'), ':true': b(true) } } };
   }
   async replaceEntitlements(record: EntitlementsRecord, expectedVersion: number, audit: AuditEvent): Promise<boolean> {
     return this.transact([
@@ -380,44 +456,95 @@ export class DynamoControlRepository implements ControlRepository {
           ':modules': moduleMap(record.modules), ':next': n(record.version),
           ':expected': n(expectedVersion), ':slug': s(record.clinicSlug),
         } } },
-      { Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } },
+      ...this.log(audit),
     ]);
   }
   async setClinicState(clinic: ClinicRecord, expectedVersion: number, adminUsername: string | null, audit: AuditEvent): Promise<boolean> {
-    const items: NonNullable<ConstructorParameters<typeof TransactWriteItemsCommand>[0]['TransactItems']> = [];
-    if (clinic.active && adminUsername) items.push({ ConditionCheck: {
-      TableName: this.table, Key: { pk: s(`CLINIC#${clinic.slug}`), sk: s(`STAFF#${adminUsername}`) },
-      ConditionExpression: '#clinicSlug = :slug AND #role = :admin AND #active = :true',
-      ExpressionAttributeNames: { '#clinicSlug': 'clinicSlug', '#role': 'role', '#active': 'active' },
-      ExpressionAttributeValues: { ':slug': s(clinic.slug), ':admin': s('clinic_admin'), ':true': b(true) },
-    } });
-    items.push({ Update: {
-      TableName: this.table, Key: { pk: s(`CLINIC#${clinic.slug}`), sk: s('META') },
-      UpdateExpression: 'SET #active = :active, #version = :next',
-      ConditionExpression: '#slug = :slug AND #version = :expected',
-      ExpressionAttributeNames: { '#active': 'active', '#version': 'version', '#slug': 'slug' },
-      ExpressionAttributeValues: {
-        ':active': b(clinic.active), ':next': n(clinic.version),
-        ':expected': n(expectedVersion), ':slug': s(clinic.slug),
-      },
-    } });
-    if (clinic.customerId && clinic.branchName) {
-      for (const key of [
-        { pk: `CUSTOMER#${clinic.customerId}`, sk: `BRANCH#${nameKey(clinic.branchName)}` },
-        { pk: 'CONTROL#BRANCHES', sk: `SLUG#${clinic.slug}` },
-      ]) items.push({ Update: {
-        TableName: this.table, Key: { pk: s(key.pk), sk: s(key.sk) },
-        UpdateExpression: 'SET #active = :active, #version = :next',
-        ConditionExpression: '#slug = :slug AND #customerId = :customer AND #version = :expected',
-        ExpressionAttributeNames: { '#active': 'active', '#version': 'version',
-          '#slug': 'slug', '#customerId': 'customerId' },
-        ExpressionAttributeValues: { ':active': b(clinic.active), ':next': n(clinic.version),
-          ':slug': s(clinic.slug), ':customer': s(clinic.customerId), ':expected': n(expectedVersion) },
-      } });
-    }
-    items.push({ Put: { TableName: this.table, Item: auditItem(audit), ConditionExpression: 'attribute_not_exists(pk)' } });
-    return this.transact(items);
+    return this.transact([
+      ...(clinic.active && adminUsername ? [this.adminCheck(clinic.slug, adminUsername)] : []),
+      ...(clinic.active ? [{ ConditionCheck: { TableName: this.table, Key: this.offboardingKey(clinic.slug),
+        ConditionExpression: 'attribute_not_exists(pk)' } }] : []),
+      ...this.stateWrites(clinic, expectedVersion), ...this.log(audit),
+    ]);
   }
+  async updateBranchDetails(previous: BranchRecord, updated: BranchRecord, audit: AuditEvent): Promise<boolean> {
+    const fields = branchFields(updated);
+    const guard = { ConditionExpression: '#slug = :slug AND #version = :expected',
+      ExpressionAttributeNames: { '#slug': 'slug', '#version': 'version' },
+      ExpressionAttributeValues: { ':slug': s(previous.slug), ':expected': n(previous.version) } };
+    const [oldOwnerKey] = this.branchKeys(previous);
+    const [ownerKey, directoryKey] = this.branchKeys(updated);
+    const moved = oldOwnerKey.sk !== ownerKey.sk;
+    return this.transact([
+      { Update: { TableName: this.table, Key: { pk: s(`CLINIC#${updated.slug}`), sk: s('META') },
+        UpdateExpression: 'SET #name = :name, #branch = :branch, #version = :next', ConditionExpression: guard.ConditionExpression,
+        ExpressionAttributeNames: { ...guard.ExpressionAttributeNames, '#name': 'displayName', '#branch': 'branchName' },
+        ExpressionAttributeValues: { ...guard.ExpressionAttributeValues, ':name': s(updated.displayName),
+          ':branch': s(updated.branchName), ':next': n(updated.version) } } },
+      { Put: { TableName: this.table, Item: { pk: s(directoryKey.pk), sk: s(directoryKey.sk), ...fields }, ...guard } },
+      ...(moved ? [{ Delete: { TableName: this.table, Key: { pk: s(oldOwnerKey.pk), sk: s(oldOwnerKey.sk) }, ...guard } }] : []),
+      { Put: { TableName: this.table, Item: { pk: s(ownerKey.pk), sk: s(ownerKey.sk), ...fields },
+        ...(moved ? { ConditionExpression: 'attribute_not_exists(pk)' } : guard) } },
+      ...this.log(audit),
+    ]);
+  }
+
+  private offboardingKey(slug: string): Item { return { pk: s('CONTROL#OFFBOARDING'), sk: s(`SLUG#${slug}`) }; }
+  async getOffboarding(slug: string): Promise<OffboardingRecord | null> {
+    const item = await this.get('CONTROL#OFFBOARDING', `SLUG#${slug}`);
+    return item ? offboarding(item) : null;
+  }
+  async listOffboarding(after: string | null): Promise<Page<OffboardingRecord>> {
+    return this.page('CONTROL#OFFBOARDING', 'SLUG#', after, offboarding);
+  }
+  async listDeleted(after: string | null): Promise<Page<DeletedClinic>> {
+    return this.page('CONTROL#DELETED', 'SLUG#', after, (item) => ({ slug: string(item, 'slug'),
+      displayName: string(item, 'displayName'), deletedAt: string(item, 'deletedAt') }));
+  }
+  async startOffboarding(clinic: ClinicRecord, expectedVersion: number, record: OffboardingRecord, audit: AuditEvent): Promise<boolean> {
+    return this.transact([...this.stateWrites(clinic, expectedVersion),
+      { Put: { TableName: this.table, Item: { ...this.offboardingKey(clinic.slug), slug: s(clinic.slug), status: s(record.status),
+        requestedAt: s(record.requestedAt), deleteAfter: s(record.deleteAfter), version: n(record.version) },
+      ConditionExpression: 'attribute_not_exists(pk)' } }, ...this.log(audit)]);
+  }
+  async cancelOffboarding(record: OffboardingRecord, audit: AuditEvent): Promise<boolean> {
+    return this.transact([{ Delete: { TableName: this.table, Key: this.offboardingKey(record.slug),
+      ConditionExpression: '#status = :waiting AND #version = :expected',
+      ExpressionAttributeNames: { '#status': 'status', '#version': 'version' },
+      ExpressionAttributeValues: { ':waiting': s('waiting'), ':expected': n(record.version) } } }, ...this.log(audit)]);
+  }
+  async setOffboardingStatus(record: OffboardingRecord, expectedVersion: number, audit: AuditEvent): Promise<boolean> {
+    return this.transact([{ Update: { TableName: this.table, Key: this.offboardingKey(record.slug),
+      UpdateExpression: 'SET #status = :status, startedAt = :started, #version = :next', ConditionExpression: '#version = :expected',
+      ExpressionAttributeNames: { '#status': 'status', '#version': 'version' },
+      ExpressionAttributeValues: { ':status': s(record.status), ':started': s(record.startedAt ?? audit.at),
+        ':next': n(record.version), ':expected': n(expectedVersion) } } }, ...this.log(audit)]);
+  }
+  async listActivity(slug: string | null, before: string | null): Promise<Page<ActivityRecord>> {
+    const pk = slug === null ? 'CONTROL#ACTIVITY' : `AUDIT#${slug}`;
+    const result = await this.client.send(new QueryCommand({ TableName: this.table, ConsistentRead: true,
+      KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': s(pk) }, ScanIndexForward: false, Limit: 31,
+      ...(before ? { ExclusiveStartKey: { pk: s(pk), sk: s(before) } } : {}) }));
+    const rows = result.Items ?? [];
+    return { items: rows.slice(0, 30).map(activity), nextKey: rows.length > 30 ? string(rows[29], 'sk') : null };
+  }
+}
+
+/** Hands the permanent delete to its own function, which holds the only permission to remove clinical rows. */
+export class LambdaDeletionStarter implements DeletionStarter {
+  constructor(private readonly client: LambdaClient, private readonly functionName: string) {}
+  async start(slug: string): Promise<void> {
+    await this.client.send(new InvokeCommand({ FunctionName: this.functionName, InvocationType: 'Event',
+      Payload: new TextEncoder().encode(JSON.stringify({ slug })) }));
+  }
+}
+
+function temporaryPassword(): string {
+  const sets = ['abcdefghjkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#%*+=?'];
+  const all = sets.join('');
+  const chars = Array.from({ length: 20 }, (_, index) => { const set = sets[index] ?? all; return set[randomInt(set.length)]; });
+  for (let i = chars.length - 1; i > 0; i -= 1) { const j = randomInt(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+  return chars.join('');
 }
 
 export class CognitoStaffLookup implements StaffIdentity {
@@ -458,6 +585,28 @@ export class CognitoStaffLookup implements StaffIdentity {
       if (error instanceof Error && error.name === 'UserNotFoundException') return false;
       throw error;
     }
+  }
+  async describe(cognitoUsername: string): Promise<LoginInfo> {
+    try {
+      const user = await this.client.send(new AdminGetUserCommand({ UserPoolId: this.userPoolId, Username: cognitoUsername }));
+      return { status: !user.Enabled ? 'disabled' : user.UserStatus === 'CONFIRMED' ? 'ready'
+        : user.UserStatus === 'FORCE_CHANGE_PASSWORD' ? 'invited' : 'needs_reset',
+      email: user.UserAttributes?.find((attribute) => attribute.Name === 'email')?.Value ?? null,
+      since: user.UserLastModifiedDate?.toISOString() ?? null };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'UserNotFoundException') return { status: 'missing', email: null, since: null };
+      throw error;
+    }
+  }
+  async setEmail(cognitoUsername: string, email: string): Promise<void> {
+    await this.client.send(new AdminUpdateUserAttributesCommand({ UserPoolId: this.userPoolId, Username: cognitoUsername,
+      UserAttributes: [{ Name: 'email', Value: email }, { Name: 'email_verified', Value: 'true' }] }));
+  }
+  async resetPassword(cognitoUsername: string): Promise<boolean> {
+    // The old password stops working at once; the resend then emails a new temporary one that Cognito generates.
+    await this.client.send(new AdminSetUserPasswordCommand({ UserPoolId: this.userPoolId, Username: cognitoUsername,
+      Password: temporaryPassword(), Permanent: false }));
+    return this.resendInvite(cognitoUsername);
   }
   async remove(cognitoUsername: string): Promise<void> {
     try { await this.client.send(new AdminDeleteUserCommand({ UserPoolId: this.userPoolId, Username: cognitoUsername })); }

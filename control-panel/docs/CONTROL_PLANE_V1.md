@@ -54,4 +54,4 @@ Supported clinic roles must match the Clinic App authentication service, includi
 
 Open decisions for a later slice: what aggregate operational metrics operators need, whether staff may work across branches, how clinic-owned settings are delegated, and how platform subscription billing will work.
 
-See [Control Panel diagnostics design](CONTROL_DIAGNOSTICS_V1.md) for the evidence model and the separation between routine operational signals and exceptional record investigation. The independent hosting template and two-stage deployment order are in [the hosting guide](../infra/control-panel-hosting/README.md); validate the stack and test the completed route before release.
+See [Control Panel diagnostics design](CONTROL_DIAGNOSTICS_V1.md) for the evidence model and the separation between routine operational signals and exceptional record investigation. The independent hosting template and two-stage deployment order are in [the hosting guide](../hosting/README.md); validate the stack and test the completed route before release.
