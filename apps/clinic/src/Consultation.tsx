@@ -13,6 +13,7 @@ import PatientHistory from './PatientHistory';
 import DoctorSchedule from './DoctorSchedule';
 import ConsultationFee from './ConsultationFee';
 import PrescriptionPrint from './PrescriptionPrint';
+import { printDocument } from './PrintSheet';
 import { medicationTimingText } from './medicationDirections';
 
 interface Props {
@@ -453,7 +454,7 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
             : noteDirty || encounter.revision === 0 ? <div className="finish-blockers" role="status"><strong>Your latest changes aren’t saved yet</strong><div><button type="button" className="workflow-action" disabled={!!pending || needsReload} onClick={() => void saveDraftNow()}>{pending === 'draft' ? 'Saving…' : 'Save now'}</button></div></div> : !confirmFinal ? <button type="button" className="workflow-link consultation-finalize-start" onClick={() => setConfirmFinal(true)} disabled={!!pending || needsReload}>Finish this visit</button> : <div className="consultation-confirm" role="group" aria-label="Confirm encounter finalization"><p>Finalize this saved draft for {encounter.patient.fullName}? You cannot edit it in this pilot. The server will confirm the final status.</p><div><button type="button" className="workflow-link" onClick={() => setConfirmFinal(false)}>Cancel</button><button ref={confirmButtonRef} type="button" className="workflow-action" onClick={handleFinalize} disabled={!!pending || needsReload}>{pending === 'finalize' ? 'Finalizing…' : 'Confirm finalization'}</button></div></div>}
           </section>}
 
-          {doctorSection === 'review' && printable && <section className="workflow-card consultation-section consultation-print-action"><div><h4>Finalized prescription</h4><p>Print the server-confirmed prescription for this synthetic pilot.</p></div><button type="button" className="workflow-action" onClick={() => window.print()}>Print prescription</button></section>}
+          {doctorSection === 'review' && printable && <section className="workflow-card consultation-section consultation-print-action"><div><h4>Finalized prescription</h4><p>Print the server-confirmed prescription for this synthetic pilot.</p></div><button type="button" className="workflow-action" onClick={() => void printDocument(`Prescription ${printable.appointmentDate}`)}>Print prescription</button></section>}
           {doctorRole && doctorSection !== 'schedule' && <nav className="step-nav" aria-label="Move between visit steps">
             {previousStep ? <button type="button" className="workflow-link" disabled={!!pending || feePending} onClick={() => void goToStep(previousStep.id, false)}>← Back: {previousStep.label}</button> : <span />}
             {nextStep && <button type="button" className="workflow-action" disabled={!!pending || feePending} onClick={() => void goToStep(nextStep.id, saveOnNext)}>{pending === 'draft' ? 'Saving…' : `${saveOnNext ? 'Save & next' : 'Next'}: ${nextStep.label} →`}</button>}

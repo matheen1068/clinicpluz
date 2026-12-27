@@ -7,7 +7,9 @@ import {
 } from './billingApi';
 import { formatPaise, rupeesToPaise } from './billingMoney';
 import { BILLING_STAGE_LABELS, billingStage, mayRequestReceipt, type BillingStage } from './billingStatus';
-import BillingReceiptPrint from './BillingReceiptPrint';
+import BillingReceiptPrint, { receiptNumber } from './BillingReceiptPrint';
+import { getClinicProfile } from './clinicProfileApi';
+import { printDocument, type Letterhead } from './PrintSheet';
 
 interface Props {
   clinicSlug: string;
@@ -56,6 +58,16 @@ export default function Billing({ clinicSlug, csrfToken, onSessionLost, onPendin
   const detailController = useRef<AbortController | null>(null);
   useEffect(() => { onPendingChange(pending); }, [pending, onPendingChange]);
   useEffect(() => () => { detailController.current?.abort(); onPendingChange(false); }, [onPendingChange]);
+
+  const [letterhead, setLetterhead] = useState<Letterhead | null>(null);
+  useEffect(() => {
+    // Only decorates the printed receipt; billing keeps working if the clinic details cannot be read.
+    const controller = new AbortController();
+    void getClinicProfile(clinicSlug, controller.signal).then(({ profile }) => {
+      if (!controller.signal.aborted) setLetterhead({ displayName: profile.displayName, address: profile.address, phone: profile.phone, email: profile.email, logoUrl: profile.logo?.url ?? null });
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [clinicSlug]);
 
   function accessError(error: unknown): boolean {
     if (error instanceof BillingApiError || error instanceof WorkflowApiError) {
@@ -182,7 +194,7 @@ export default function Billing({ clinicSlug, csrfToken, onSessionLost, onPendin
           return <ul className="checklist" aria-label="Receipt checklist">{steps.map(([done, label]) => <li key={label}><span className={done ? 'tick' : 'todo'} aria-hidden="true">{done ? '✓' : '○'}</span><span className={done ? '' : 'todo'}>{label}<span className="sr-only">{done ? ' — done' : ' — still needed'}</span></span></li>)}</ul>;
         })()}
         {!detail.episode.receiptIssued && <div className="billing-action-box"><h6>Final paid receipt</h6><p>{receiptReady ? 'The server shows the visit ready for checkout and the balance is zero. Issuing creates an immutable synthetic receipt.' : 'A final receipt needs a posted consultation fee, completed consultation and pharmacy disposition, and zero outstanding balance.'}</p><button type="button" className="workflow-action" disabled={!canWrite || !receiptReady} onClick={() => void createReceipt()}>Issue paid demo receipt</button></div>}
-        {detail.receipt && <div className="billing-action-box"><p role="status" className="workflow-success">Final synthetic paid receipt {detail.receipt.id} was issued by the clinic service.</p><button type="button" className="workflow-action" onClick={() => window.print()}>Print issued receipt</button></div>}
+        {detail.receipt && <div className="billing-action-box"><p role="status" className="workflow-success">Final synthetic paid receipt {detail.receipt.id} was issued by the clinic service.</p><button type="button" className="workflow-action" onClick={() => void printDocument(`Receipt ${receiptNumber(detail.receipt!.id)}`)}>Print issued receipt</button></div>}
       </>}
       {writeBlocked && <p className="workflow-error" role="alert">Further billing writes are paused until the latest clinic record is reloaded. <button type="button" className="workflow-link" onClick={() => selected && void loadDetail(selected)} disabled={!selected || pending}>Reload bill</button></p>}
       {actionError && <p className="workflow-error" role="alert">{actionError}</p>}{actionSuccess && <p className="workflow-success" role="status">{actionSuccess}</p>}
@@ -191,6 +203,6 @@ export default function Billing({ clinicSlug, csrfToken, onSessionLost, onPendin
       {visitsError ? <p className="workflow-error" role="alert">{visitsError}</p> : listLoading || visitsLoading ? <p className="workflow-muted">Checking older visits…</p> : missingFeeVisits.length === 0 ? <p className="workflow-empty">No older visits on this date need a manual fee action.</p> : <div className="billing-legacy-list">{missingFeeVisits.map((visit) => <button type="button" key={visit.id} className="workflow-link" onClick={() => { setLegacyVisit(visit); setFeeRupees(''); setFeeConfirmed(false); setActionError(''); }} disabled={pending}>{visit.patientName} · {timeLabel(visit.startAt)} · {visit.status.replaceAll('_', ' ')}</button>)}</div>}
       {legacyVisit && <div className="billing-action-box"><h6>{legacyVisit.patientName}</h6><p>Enter a fee for this existing visit. This creates one charge; it does not mark the bill paid.</p><label>Consultation fee (₹)<input inputMode="decimal" value={feeRupees} onChange={(event) => { setFeeRupees(event.target.value); setFeeConfirmed(false); }} placeholder="0.00" disabled={pending || writeBlocked} /></label><label className="billing-confirm"><input type="checkbox" checked={feeConfirmed} onChange={(event) => setFeeConfirmed(event.target.checked)} disabled={pending || writeBlocked} /> I confirm this fee for the selected visit.</label><button type="button" className="workflow-action" disabled={!feeConfirmed || pending || writeBlocked} onClick={() => void addMissingFee({ appointmentId: legacyVisit.id, clinicDate: date })}>Save consultation fee</button></div>}
     </section>
-    {detail?.receipt && <BillingReceiptPrint receipt={detail.receipt} />}
+    {detail?.receipt && <BillingReceiptPrint receipt={detail.receipt} letterhead={letterhead} />}
   </div>;
 }

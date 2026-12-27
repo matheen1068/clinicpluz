@@ -547,41 +547,9 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
   .app-layout--workspace .login-panel { min-height: 0; padding: 0; }
   .app-layout--workspace .panel-center { width: 100%; margin: 0; padding: 0; }
   .panel-top, .panel-footer, .demo-banner, .workspace-header, .workspace-nav, .consultation > :not(.prescription-print), .prescription-handoff > :not(.prescription-print), .billing > :not(.billing-receipt-print) { display: none !important; }
-  .billing-receipt-print { display: block !important; width: 100%; color: #111; font: 11pt/1.45 Georgia, serif; }
-  .billing-receipt-print .billing-print-warning { padding: 8px 0; border-bottom: 1px solid #777; font: bold 9pt/1.4 Arial, sans-serif; text-transform: uppercase; }
-  .billing-receipt-print header { margin: 18px 0; border-bottom: 2px solid #111; }
-  .billing-receipt-print h1 { margin: 0; font-size: 22pt; }
-  .billing-receipt-print h2 { margin: 23px 0 10px; font-size: 13pt; }
-  .billing-receipt-print .billing-print-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 15px; }
-  .billing-receipt-print table { width: 100%; border-collapse: collapse; }
-  .billing-receipt-print th, .billing-receipt-print td { padding: 7px 5px; border-bottom: 1px solid #999; text-align: left; }
-  .billing-receipt-print th:last-child, .billing-receipt-print td:last-child { text-align: right; }
-  .billing-receipt-print tr { break-inside: avoid; }
-  .billing-receipt-print .billing-print-totals { width: min(100%, 280px); margin: 15px 0 15px auto; }
-  .billing-receipt-print .billing-print-totals p { display: flex; justify-content: space-between; }
-  .billing-receipt-print footer { margin-top: 25px; padding-top: 8px; border-top: 1px solid #777; font-size: 9pt; }
   .prescription-handoff[data-print-view="pharmacy-slip"] > :not(.pharmacy-handover-print) { display: none !important; }
-  .prescription-handoff[data-print-view="pharmacy-slip"] > .pharmacy-handover-print { display: block !important; width: 100%; color: #111; font: 11pt/1.45 Georgia, serif; }
-  .pharmacy-handover-print .pharmacy-print-warning { padding: 8px 0; border-bottom: 1px solid #777; font: bold 9pt/1.4 Arial, sans-serif; text-transform: uppercase; }
-  .pharmacy-handover-print header { margin: 18px 0; border-bottom: 2px solid #111; }
-  .pharmacy-handover-print h1 { margin: 0; font-size: 22pt; }
-  .pharmacy-handover-print .pharmacy-print-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 15px; }
-  .pharmacy-handover-print table { width: 100%; margin-top: 18px; border-collapse: collapse; }
-  .pharmacy-handover-print th, .pharmacy-handover-print td { padding: 7px 5px; border-bottom: 1px solid #999; text-align: left; }
-  .pharmacy-handover-print th:last-child, .pharmacy-handover-print td:last-child { text-align: right; }
-  .pharmacy-handover-print tr { break-inside: avoid; }
-  .pharmacy-handover-print .pharmacy-print-total { margin-top: 18px; text-align: right; }
-  .pharmacy-handover-print footer { margin-top: 25px; padding-top: 8px; border-top: 1px solid #777; font-size: 9pt; }
-  .prescription-print { display: block !important; position: static; width: 100%; padding: 0; color: #111; font: 12pt/1.45 Georgia, serif; }
-  .prescription-print .print-pilot { padding: 8px 0; border-bottom: 1px solid #777; font: bold 9pt/1.4 Arial, sans-serif; text-transform: uppercase; }
-  .prescription-print header { margin: 22px 0 15px; border-bottom: 2px solid #111; }
-  .prescription-print h1 { margin: 0; font-size: 23pt; }
-  .prescription-print h2 { margin-top: 25px; font-size: 15pt; }
-  .prescription-print .print-people { margin: 18px 0; }
-  .prescription-print ol { padding-left: 23px; }
-  .prescription-print li { padding: 9px 0; break-inside: avoid; }
-  .prescription-print li p { margin: 3px 0; }
-  .prescription-print footer { margin-top: 25px; padding-top: 9px; border-top: 1px solid #777; font-size: 9pt; }
+  .prescription-handoff[data-print-view="pharmacy-slip"] > .pharmacy-handover-print { display: block !important; }
+  .prescription-print, .billing-receipt-print { display: block !important; }
 }
 
 .clinic-profile-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 15px; color: #6e8475; font-size: 12px; }
@@ -644,7 +612,7 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
 .workflow-form input:not([type="radio"]), .workflow-form select, .clinic-profile-form textarea { min-height: 44px; font-size: 14px; }
 @media (max-width: 900px) { .clinic-profile-grid { grid-template-columns: 1fr; } .clinic-profile-preview { position: static; } }
 @media (max-width: 600px) { .clinic-profile-actions { flex-direction: column; align-items: stretch; } .clinic-profile-actions .workflow-action { width: 100%; } .clinic-profile-form .workflow-fields { grid-template-columns: 1fr; } .clinic-profile-toolbar { align-items: flex-start; } .workspace-header { flex-wrap: wrap; gap: 14px; } .workspace-header-main { gap: 12px; } .workspace-header-main > .clinic-mark, .workspace-header-logo { width: 38px; height: 38px; flex-basis: 38px; } .workspace-header-actions { width: 100%; align-items: flex-end; } }
-@media print { .clinic-profile { display: none !important; } .prescription-print .print-clinic-heading { display: flex; align-items: flex-start; gap: 16px; } .prescription-print .print-clinic-logo { display: block; max-width: 92px; max-height: 72px; object-fit: contain; } .prescription-print .print-clinic-contact { margin: 4px 0; font: 9pt/1.35 Arial, sans-serif; white-space: pre-wrap; } }
+@media print { .clinic-profile { display: none !important; } }
 
 /* Allergy visibility */
 .allergy-banner { margin: 10px 0 0; padding: 9px 12px; border-radius: 9px; font-size: 13px; line-height: 1.5; border: 1px solid transparent; }
@@ -664,9 +632,6 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
 .chip:hover { background: #e4f3ea; }
 .chip.is-on { background: var(--cp-brand); border-color: var(--cp-brand); color: #fff; }
 .followup-summary { margin: 0; }
-.print-followup { margin-top: 16px; padding: 10px 12px; border: 1.5px solid #000; }
-.print-followup h2 { margin: 0 0 6px; }
-.print-followup p { margin: 2px 0; }
 .followup-banner { border: 1px solid #b9d3c6; background: #f3faf6; border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
 .checklist { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
 .checklist li { display: flex; gap: 8px; align-items: baseline; }
@@ -722,3 +687,48 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
 .finish-blockers{padding:14px 16px;border-radius:10px;color:#7a4a04;background:#fff4de;border:1px solid #efcf92}
 .finish-blockers ul{margin:8px 0 10px;padding-left:20px}.finish-blockers div{margin-top:10px}
 .allergy-actions .workflow-action,.finish-blockers .workflow-action{width:auto;margin:0}
+
+/* Printed clinic documents. The page margin is zero so browsers leave out their own title and web address;
+   the repeating head and foot of .sheet-frame supply the margin instead. */
+@page sheet { size: A4; margin: 0; }
+@media print {
+  .print-sheet { page: sheet; width: 100%; color: #111; background: #fff; font: 11pt/1.45 "Noto Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-variant-numeric: lining-nums tabular-nums; letter-spacing: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-sheet h1, .print-sheet h2, .print-sheet h3, .print-sheet p { margin: 0; color: #111; font-family: inherit; letter-spacing: 0; line-height: 1.4; }
+  .print-sheet table { width: 100%; border-collapse: collapse; }
+  .sheet-frame > thead > tr > td, .sheet-frame > tfoot > tr > td { height: 13mm; padding: 0 15mm 1mm; font-size: 8.5pt; text-align: right; vertical-align: bottom; }
+  .sheet-frame > tbody > tr > td { padding: 0 15mm; vertical-align: top; }
+  .sheet-head { display: flex; align-items: center; gap: 6mm; padding-bottom: 4mm; border-bottom: 1.5pt solid #111; }
+  .print-sheet .sheet-logo { display: block; flex: none; width: auto; height: auto; max-width: 48mm; max-height: 24mm; object-fit: contain; }
+  .print-sheet .sheet-head h1 { font-size: 19pt; font-weight: 700; line-height: 1.2; }
+  .print-sheet .sheet-head p { font-size: 9.5pt; white-space: pre-wrap; }
+  .sheet-title { display: flex; justify-content: space-between; align-items: baseline; gap: 6mm; margin: 5mm 0 3mm; }
+  .print-sheet .sheet-title h2 { font-size: 14pt; font-weight: 700; }
+  .sheet-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm 8mm; padding: 3mm 0; border-block: .5pt solid #777; }
+  .sheet-meta > p { display: flex; gap: 3mm; }
+  .sheet-meta > p > strong { flex: none; min-width: 27mm; }
+  .sheet-meta > .is-wide { grid-column: 1 / -1; }
+  .sheet-blank { display: flex; gap: 3mm; }
+  .sheet-blank > span { flex: 1; border-bottom: .5pt solid #555; }
+  .print-sheet .sheet-rx { margin: 4mm 0 1mm; font: 700 20pt/1 "Noto Sans Symbols", "Segoe UI Symbol", "Arial Unicode MS", "DejaVu Sans", sans-serif; }
+  .print-sheet .sheet-table { margin-top: 3mm; }
+  .sheet-table th { padding: 2mm; border-bottom: 1pt solid #111; font-size: 9.5pt; text-align: left; vertical-align: bottom; }
+  .sheet-table td { padding: 2.5mm 2mm; border-bottom: .5pt solid #999; text-align: left; vertical-align: top; }
+  .sheet-table small { display: block; color: #333; font-size: 9.5pt; line-height: 1.4; }
+  .sheet-table tr { break-inside: avoid; }
+  .sheet-table th:first-child, .sheet-table td:first-child { width: 7mm; }
+  .sheet-table .sheet-fill { width: 24mm; }
+  .has-amount .sheet-fill { width: 38mm; }
+  .has-amount th:last-child, .has-amount td:last-child { text-align: right; white-space: nowrap; }
+  .sheet-medicine { text-transform: uppercase; }
+  .sheet-totals { width: 72mm; margin: 4mm 0 0 auto; break-inside: avoid; }
+  .sheet-totals p { display: flex; justify-content: space-between; padding: 1mm 2mm; }
+  .sheet-totals .is-grand { margin-top: 1mm; border-block: 1pt solid #111; font-weight: 700; }
+  .sheet-next { margin-top: 6mm; padding: 3mm 4mm; border: 1pt solid #111; break-inside: avoid; }
+  .print-sheet .sheet-next h3 { font-size: 12pt; }
+  .sheet-pay { margin-top: 5mm; } .print-sheet .sheet-pay h3 { font-size: 11pt; }
+  .sheet-sign { display: flex; justify-content: flex-end; margin-top: 15mm; break-inside: avoid; }
+  .sheet-sign > div { width: 68mm; display: grid; gap: 1mm; }
+  .sheet-line { padding-top: 1.5mm; border-top: .75pt solid #111; }
+  .sheet-foot { margin-top: 9mm; padding-top: 2mm; border-top: .5pt solid #777; break-inside: avoid; }
+  .print-sheet .sheet-foot p { font-size: 8.5pt; }
+}

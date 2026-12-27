@@ -1,16 +1,25 @@
 import type { Receipt } from './billingApi';
 import { formatPaise } from './billingMoney';
+import { PrintSheet, printDate, printTime, type Letterhead } from './PrintSheet';
 
-export default function BillingReceiptPrint({ receipt }: { receipt: Receipt }) {
-  return <section className="billing-receipt-print" aria-label="Issued synthetic paid receipt">
-    <p className="billing-print-warning">SYNTHETIC DEMO RECEIPT · Not a tax invoice · No real patient or payment data</p>
-    <header><h1>{receipt.clinic.displayName}</h1><p>Paid receipt {receipt.id}</p></header>
-    <div className="billing-print-meta"><p><strong>Patient</strong> {receipt.patient.fullName}</p><p><strong>Clinic date</strong> {receipt.clinicDate}</p><p><strong>Issued</strong> {new Date(receipt.issuedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p></div>
-    <h2>Consultation and pharmacy</h2>
-    <table><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>{receipt.charges.map((charge) => <tr key={charge.id}><td>{charge.kind === 'consultation' ? 'Consultation · ' : 'Pharmacy · '}{charge.description}</td><td>{charge.quantity} {charge.quantityUnit}</td><td>{formatPaise(charge.unitPricePaise)}</td><td>{formatPaise(charge.amountPaise)}</td></tr>)}</tbody></table>
-    <div className="billing-print-totals"><p>Total <strong>{formatPaise(receipt.totalPaise)}</strong></p><p>Received <strong>{formatPaise(receipt.paidPaise)}</strong></p><p>Balance <strong>{formatPaise(receipt.outstandingPaise)}</strong></p></div>
-    <h2>Payments recorded by clinic staff</h2>
-    <ul>{receipt.payments.map((payment) => <li key={payment.id}>{new Date(payment.recordedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {payment.method.toUpperCase()} · {formatPaise(payment.amountPaise)}</li>)}</ul>
-    <footer>Manual payment record. This demo does not verify bank transfer or card settlement and is not a statutory GST invoice.</footer>
-  </section>;
+export function receiptNumber(id: string): string { return id.slice(0, 8).toUpperCase(); }
+
+/** The receipt's own clinic name is what was issued; the letterhead adds only contact details and logo. */
+export default function BillingReceiptPrint({ receipt, letterhead }: { receipt: Receipt; letterhead: Letterhead | null }) {
+  return <PrintSheet className="billing-receipt-print" label="Issued synthetic paid receipt" clinic={{ ...letterhead, displayName: receipt.clinic.displayName }}
+    title="Payment receipt" person={receipt.patient.fullName} reference={<>Receipt no: <strong>{receiptNumber(receipt.id)}</strong></>}
+    notice="DEMO RECEIPT. NOT A TAX INVOICE." footer={<>Payments are entered by clinic staff. Full receipt ID: {receipt.id}</>}>
+    <div className="sheet-meta">
+      <p><strong>Patient</strong><span>{receipt.patient.fullName}</span></p>
+      <p><strong>Visit date</strong><span>{printDate(receipt.clinicDate)}</span></p>
+      <p><strong>Issued on</strong><span>{printTime(receipt.issuedAt)}</span></p>
+    </div>
+    <table className="sheet-table has-amount"><thead><tr><th scope="col">#</th><th scope="col">Description</th><th scope="col">Qty</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead>
+      <tbody>{receipt.charges.map((charge, index) => <tr key={charge.id}><td>{index + 1}</td><td>{charge.kind === 'consultation' ? <strong>Consultation fee</strong> : <><strong className="sheet-medicine">{charge.description}</strong><small>Pharmacy</small></>}</td><td>{charge.quantity} {charge.quantityUnit}</td><td>{formatPaise(charge.unitPricePaise)}</td><td>{formatPaise(charge.amountPaise)}</td></tr>)}</tbody></table>
+    <div className="sheet-totals"><p><span>Total</span><strong>{formatPaise(receipt.totalPaise)}</strong></p>
+      <p><span>Received</span><strong>{formatPaise(receipt.paidPaise)}</strong></p>
+      <p className="is-grand"><span>Balance due</span><strong>{formatPaise(receipt.outstandingPaise)}</strong></p></div>
+    <div className="sheet-pay"><h3>Paid by</h3>{receipt.payments.map((payment) => <p key={payment.id}>{payment.method === 'upi' ? 'UPI' : `${payment.method[0].toUpperCase()}${payment.method.slice(1).replaceAll('_', ' ')}`}: <strong>{formatPaise(payment.amountPaise)}</strong> on {printTime(payment.recordedAt)}{payment.reference && `, ref ${payment.reference}`}</p>)}</div>
+    <div className="sheet-sign"><div><p className="sheet-line">Authorised signature</p></div></div>
+  </PrintSheet>;
 }

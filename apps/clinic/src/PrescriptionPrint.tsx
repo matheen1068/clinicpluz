@@ -1,21 +1,30 @@
-import type { PrintablePrescription } from './consultationApi';
+import type { Medication, PrintablePrescription } from './consultationApi';
 import { medicationTimingText } from './medicationDirections';
 import { formatDay } from './FollowUpPlan';
+import { Blank, PrintSheet, printDate, printTime } from './PrintSheet';
 
-function clinicTime(value: string): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
-  }).format(new Date(value));
+export function whenToTake(medicine: Medication): string {
+  return medicationTimingText(medicine).replace(/^Custom frequency: /, '');
 }
 
 export default function PrescriptionPrint({ prescription }: { prescription: PrintablePrescription }) {
-  return <section className="prescription-print" aria-label="Finalized prescription print view">
-    <div className="print-pilot">ClinicPluz synthetic pilot · Not for real clinical use</div>
-    <header><div className="print-clinic-heading">{prescription.clinic.logoUrl && <img className="print-clinic-logo" src={prescription.clinic.logoUrl} alt={`${prescription.clinic.displayName} logo`} decoding="sync" />}<div><h1>{prescription.clinic.displayName}</h1>{prescription.clinic.address && <p className="print-clinic-contact">{prescription.clinic.address}</p>}{(prescription.clinic.phone || prescription.clinic.email) && <p className="print-clinic-contact">{prescription.clinic.phone && <>Phone: {prescription.clinic.phone}</>}{prescription.clinic.phone && prescription.clinic.email && ' · '}{prescription.clinic.email && <>Email: {prescription.clinic.email}</>}</p>}</div></div><p>Finalized prescription · {prescription.appointmentDate}</p></header>
-    <div className="print-people"><p><strong>Patient:</strong> {prescription.patient.fullName} · {prescription.patient.ageYears} years at registration · {prescription.patient.sex}</p><p><strong>Doctor:</strong> {prescription.doctor.displayName}</p><p><strong>Finalized:</strong> {clinicTime(prescription.finalizedAt)}</p></div>
-    <h2>Doctor-entered medicines</h2>
-    <ol>{prescription.medications.map((medicine, index) => <li key={index}><strong>{medicine.name} {medicine.strength}</strong><p>Dose: {medicine.dose} · Route: {medicine.route}</p><p>{medicationTimingText(medicine)} · Duration: {medicine.duration}</p><p>Instructions: {medicine.instructions}</p></li>)}</ol>
-    {prescription.followUp && <div className="print-followup"><h2>Next visit</h2><p><strong>Please come back on:</strong> {formatDay(prescription.followUp.date)}</p>{prescription.followUp.purpose && <p><strong>Purpose:</strong> {prescription.followUp.purpose}</p>}{prescription.followUp.bring && <p><strong>Please bring:</strong> {prescription.followUp.bring}</p>}</div>}
-    <footer>Generated from the finalized ClinicPluz encounter. No automated clinical checks or advice are provided.</footer>
-  </section>;
+  const { patient, doctor, followUp } = prescription;
+  return <PrintSheet className="prescription-print" label="Finalized prescription print view" clinic={prescription.clinic}
+    title="Prescription" person={patient.fullName} reference={<>Date: <strong>{printDate(prescription.appointmentDate)}</strong></>}
+    notice="DEMO COPY. NOT FOR CLINICAL USE." footer={<>Finalized in ClinicPluz on {printTime(prescription.finalizedAt)}. No automated clinical checks are made.</>}>
+    <div className="sheet-meta">
+      <p><strong>Patient</strong><span>{patient.fullName}</span></p>
+      <p><strong>Age / Sex</strong><span>{patient.ageYears} years / {patient.sex}</span></p>
+      <Blank label="Address" wide />
+    </div>
+    <p className="sheet-rx" aria-label="Medicines">℞</p>
+    <table className="sheet-table"><thead><tr><th scope="col">#</th><th scope="col">Medicine</th><th scope="col">Dose</th><th scope="col">When to take</th><th scope="col">Duration</th><th scope="col">Total qty</th></tr></thead>
+      <tbody>{prescription.medications.map((medicine, index) => <tr key={index}>
+        <td>{index + 1}</td>
+        <td><strong className="sheet-medicine">{medicine.name}</strong>{medicine.strength && <strong> {medicine.strength}</strong>}<small>Route: {medicine.route}</small><small>Instructions: {medicine.instructions}</small></td>
+        <td>{medicine.dose}</td><td>{whenToTake(medicine)}</td><td>{medicine.duration}</td><td className="sheet-fill" />
+      </tr>)}</tbody></table>
+    {followUp && <div className="sheet-next"><h3>Next visit: {formatDay(followUp.date)}</h3>{followUp.purpose && <p><strong>Purpose:</strong> {followUp.purpose}</p>}{followUp.bring && <p><strong>Please bring:</strong> {followUp.bring}</p>}</div>}
+    <div className="sheet-sign"><div><p className="sheet-line">Doctor’s signature</p><p><strong>{doctor.displayName}</strong></p><Blank label="Reg. No." /></div></div>
+  </PrintSheet>;
 }
