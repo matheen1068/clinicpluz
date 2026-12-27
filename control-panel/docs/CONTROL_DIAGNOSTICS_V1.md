@@ -1,5 +1,7 @@
 # Control Panel diagnostics design
 
+> Earlier design notes. `../PLAN.md` and `../README.md` describe the panel as it is now.
+
 ## Goal
 
 Give ClinicPluz operators a reliable way to identify which branch, service, and workflow step is failing without turning routine platform access into access to patient records. Diagnostics report observed evidence and the time it was observed. An uninstrumented or unreachable service is **unknown**, never healthy.

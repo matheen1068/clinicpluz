@@ -11,6 +11,7 @@ export interface AccessSession {
 }
 
 const pendingKey = 'clinicpluz.control.oauth.pending';
+const resumeKey = 'clinicpluz.control.signed-in';
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
 export function configFromEnv(env: Record<string, string | undefined>, location: Location): OAuthConfig | null {
@@ -45,7 +46,7 @@ export async function startSignIn(config: OAuthConfig): Promise<void> {
   const verifier = randomText(64);
   const state = randomText(32);
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-  sessionStorage.setItem(pendingKey, JSON.stringify({ verifier, state, createdAt: Date.now() }));
+  sessionStorage.setItem(pendingKey, JSON.stringify({ verifier, state, createdAt: Date.now(), returnTo: window.location.hash }));
   const url = new URL('/oauth2/authorize', config.domain);
   url.searchParams.set('client_id', config.clientId);
   url.searchParams.set('response_type', 'code');
@@ -100,12 +101,24 @@ export async function completeSignIn(config: OAuthConfig): Promise<AccessSession
     typeof payload.expires_in !== 'number' || payload.expires_in < 60) {
     throw new Error('Operator sign-in returned an invalid response.');
   }
+  sessionStorage.setItem(resumeKey, '1');
+  // Back to the page the operator was on before signing in.
+  const returnTo = 'returnTo' in pending && typeof pending.returnTo === 'string' && /^#\/[a-z0-9/-]*$/.test(pending.returnTo) ? pending.returnTo : '';
+  window.history.replaceState(null, '', new URL(config.logoutUri).pathname + returnTo);
   // The access token is memory-only. The API authorizer verifies its signature and operator allowlist.
   return { accessToken: payload.access_token, expiresAt: Date.now() + payload.expires_in * 1000 };
 }
 
+/** After a refresh, go straight back through sign-in once; Cognito skips the form while its own session is alive. */
+export function shouldResume(): boolean {
+  const signedIn = sessionStorage.getItem(resumeKey) === '1';
+  sessionStorage.removeItem(resumeKey);
+  return signedIn;
+}
+
 export function managedSignOut(config: OAuthConfig): void {
   sessionStorage.removeItem(pendingKey);
+  sessionStorage.removeItem(resumeKey);
   const url = new URL('/logout', config.domain);
   url.searchParams.set('client_id', config.clientId);
   url.searchParams.set('logout_uri', config.logoutUri);

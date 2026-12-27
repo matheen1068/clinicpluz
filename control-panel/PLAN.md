@@ -22,4 +22,4 @@ One folder for the whole control panel: `web` (screens), `api` (backend), `hosti
 4. A deleted clinic's web name is never reused, so an old link or login can never land in someone else's clinic.
 5. An open clinic always keeps at least one active admin.
 6. Only switches that the clinic app enforces are shown.
-7. Every change is version-checked and written to the activity log in the same transaction.
+7. Every saved change is version-checked and written to the activity log in the same transaction. Email and password actions happen in Cognito first and are logged right after.

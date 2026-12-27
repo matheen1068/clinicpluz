@@ -1,5 +1,7 @@
 # ClinicPluz Control Plane V1
 
+> Earlier design notes. `../PLAN.md` and `../README.md` describe the panel as it is now.
+
 ## Purpose and boundary
 
 The Control Panel is the platform team's workspace for onboarding and operating customer organizations and their clinic branches. Clinic App staff use a separate application for appointments, consultations, prescriptions, pharmacy handoff, and patient checkout. Routine platform operator access does not grant access to patient or clinical records. A separately authorized, audited support workflow for one reported record may be designed later.

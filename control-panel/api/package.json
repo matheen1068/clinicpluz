@@ -7,6 +7,7 @@
   "scripts": {
     "test": "node --experimental-transform-types --test test/*.test.mjs",
     "test:aws": "node --experimental-transform-types --test test/full.aws.mjs",
+    "local": "node --experimental-transform-types test/local-server.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
