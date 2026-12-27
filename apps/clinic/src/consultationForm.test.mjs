@@ -80,3 +80,11 @@ test('follow-up helpers pick dates, validate range, and send null when cleared',
   assert.equal(appendChip('X-ray', 'ECG'), 'X-ray, ECG');
   assert.equal(appendChip('X-ray, ECG', 'ecg'), 'X-ray, ECG');
 });
+
+test('finalizeProblems names exactly what is missing and where', async () => {
+  const { finalizeProblems, emptyNote, emptyMedication } = await import('./consultationForm.ts');
+  assert.deepEqual(finalizeProblems(emptyNote(), [{ ...emptyMedication(), name: 'Demo', dose: '1' }]), [
+    { section: 'notes', text: 'Assessment is empty' }, { section: 'notes', text: 'Plan is empty' },
+    { section: 'medicines', text: 'Demo: add route, when to take it, duration, instructions' }]);
+  assert.deepEqual(finalizeProblems({ ...emptyNote(), assessment: 'a', plan: 'p' }, []), []);
+});

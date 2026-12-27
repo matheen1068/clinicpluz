@@ -266,3 +266,14 @@ test('follow-up responses are strictly parsed and printable plan must match', as
     assert.throws(() => parseFollowUp(bad), ConsultationApiError);
   }
 });
+
+test('saveAllergies posts to its own route with what the user saw', async () => {
+  const { saveAllergies } = await import('./consultationApi.ts');
+  const original = globalThis.fetch; let seen;
+  globalThis.fetch = async (url, init) => { seen = { url, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({ error: 'x' }), { status: 409, headers: { 'content-type': 'application/json' } }); };
+  try { await assert.rejects(saveAllergies('goodwell', 'a1', '2026-12-28', null, ['Latex'], 'csrf'), (error) => error.status === 409); }
+  finally { globalThis.fetch = original; }
+  assert.equal(seen.url, '/api/workflow/clinics/goodwell/consultations/allergies');
+  assert.deepEqual(seen.body, { appointmentId: 'a1', clinicDate: '2026-12-28', expectedAllergies: null, allergies: ['Latex'] });
+});

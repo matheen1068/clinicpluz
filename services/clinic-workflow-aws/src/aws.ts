@@ -313,6 +313,37 @@ export class DynamoWorkflowStore implements WorkflowStore {
       }, ConditionExpression: 'attribute_not_exists(pk)' } },
     ] }));
   }
+  async updatePatientAllergies(slug: string, value: Patient, allergies: string[], nameKey: string, phoneKey: string,
+    actorSub: string, at: string): Promise<boolean> {
+    const before = value.allergies ?? null;
+    // The name and phone search rows carry a copy of the patient, so all three change together.
+    const update = (pk: string, sk: string): TransactWriteItem => ({ Update: {
+      TableName: this.table, Key: { pk: s(pk), sk: s(sk) },
+      UpdateExpression: 'SET #allergies = :next',
+      ConditionExpression: `#id = :id AND ${before ? '#allergies = :before' : 'attribute_not_exists(#allergies)'}`,
+      ExpressionAttributeNames: { '#allergies': 'allergies', '#id': 'id' },
+      ExpressionAttributeValues: { ':next': { L: allergies.map(s) }, ':id': s(value.id),
+        ...(before ? { ':before': { L: before.map(s) } } : {}) },
+    } });
+    try {
+      await this.client.send(new TransactWriteItemsCommand({ TransactItems: [
+        update(`CLINIC#${slug}#PATIENTS`, `PATIENT#${value.id}`),
+        update(`CLINIC#${slug}#PATIENT_NAME`, `${nameKey}#${value.id}`),
+        update(`CLINIC#${slug}#PATIENT_PHONE`, `${phoneKey}#${value.id}`),
+        { Put: { TableName: this.table, Item: {
+          pk: s(`CLINIC#${slug}#AUDIT`), sk: s(`${at}#${randomUUID()}`),
+          action: s('patient.allergies_updated'), actorSub: s(actorSub), targetId: s(value.id), at: s(at),
+        }, ConditionExpression: 'attribute_not_exists(pk)' } },
+      ] }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TransactionCanceledException') {
+        const reasons = (error as Error & { CancellationReasons?: Array<{ Code?: string }> }).CancellationReasons;
+        if (reasons?.some((reason) => reason.Code === 'ConditionalCheckFailed')) return false;
+      }
+      throw error;
+    }
+  }
   async listAppointments(slug: string, clinicDate: string): Promise<Appointment[]> {
     const rows = await this.query(`CLINIC#${slug}#APPOINTMENTS#${clinicDate}`, 'AT#', 200);
     return rows.map(appointment);

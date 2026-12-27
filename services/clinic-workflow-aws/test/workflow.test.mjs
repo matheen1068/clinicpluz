@@ -162,6 +162,13 @@ function setup(options = {}) {
       patients.get(slug).set(patient.id, patient);
       audit.push({ action: 'patient.registered', slug, actorSub });
     },
+    async updatePatientAllergies(slug, patient, allergies, nameKey, phoneKey, actorSub, at) {
+      const stored = patients.get(slug)?.get(patient.id);
+      if (!stored || JSON.stringify(stored.allergies ?? null) !== JSON.stringify(patient.allergies ?? null)) return false;
+      patients.get(slug).set(patient.id, { ...stored, allergies });
+      audit.push({ action: 'patient.allergies_updated', slug, actorSub, at, nameKey, phoneKey });
+      return true;
+    },
     async listAppointments(slug, date) { return (appointments.get(slug) ?? []).filter((appt) => appt.clinicDate === date); },
     async createAppointment(slug, appointment) {
       const key = `${slug}/${appointment.doctorId}/${appointment.startUtc}`;
@@ -1292,4 +1299,30 @@ test('concurrent and uncertain SES outcomes never send a second synthetic PDF au
   assert.equal(retry.status, 409);
   assert.equal(retry.body.status, 'unknown');
   assert.equal(sends, 1);
+});
+
+test('allergies can be recorded and corrected from a visit without touching the encounter', async () => {
+  const world = setup();
+  const own = await seedAppointment(world, 'd1');
+  const url = `${consultationBase}/allergies`;
+  const first = await world.call('POST', url, { ...own, expectedAllergies: null, allergies: ['Penicillin', 'penicillin'] });
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.encounter.patient.allergies, ['Penicillin']);
+  assert.equal(first.body.encounter.revision, 0);
+  assert.equal(first.body.encounter.note, undefined);
+  assert.equal((await world.call('POST', url, { ...own, expectedAllergies: null, allergies: [] }, doctorSession)).status, 409);
+  const none = await world.call('POST', url, { ...own, expectedAllergies: ['Penicillin'], allergies: [] }, doctorSession);
+  assert.equal(none.status, 200);
+  assert.deepEqual(none.body.encounter.patient.allergies, []);
+  assert.equal((await world.call('POST', url, { ...own, expectedAllergies: [], allergies: ['Latex'] }, nurseSession)).status, 200);
+  for (const allergies of [null, 'x', ['a'], ['<b>x</b>'], Array(11).fill('Latex')]) {
+    assert.equal((await world.call('POST', url, { ...own, expectedAllergies: ['Latex'], allergies })).status, 400);
+  }
+  assert.equal((await world.call('POST', url, { ...own, allergies: [] })).status, 400);
+  assert.equal((await world.call('POST', url, { ...own, expectedAllergies: ['Latex'], allergies: [] }, otherDoctorSession)).status, 403);
+  assert.equal((await world.call('POST', url, { ...own, expectedAllergies: ['Latex'], allergies: [] }, pharmacistSession)).status, 403);
+  assert.equal((await world.call('POST', url, { ...own, expectedAllergies: ['Latex'], allergies: [] }, { headers: { 'x-csrf-token': 'wrong' } })).status, 403);
+  const audits = world.audit.filter((entry) => entry.action === 'patient.allergies_updated');
+  assert.equal(audits.length, 3);
+  assert.ok(!JSON.stringify(audits).includes('Latex'));
 });

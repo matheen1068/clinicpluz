@@ -131,3 +131,21 @@ test('allergies round-trip through Dynamo as a list; legacy rows and unrecorded 
   assert.deepEqual((await store.getPatient('goodwell', 'a-2')).allergies, []);
   assert.equal((await store.getPatient('goodwell', 'a-3')).allergies, undefined);
 });
+
+test('allergy update changes the patient and both search copies in one guarded transaction', async () => {
+  const sent = [];
+  const store = new DynamoWorkflowStore({ async send(command) { sent.push(command.input); return {}; } }, 'clinical-staging');
+  const value = { id: 'p-1', fullName: 'Demo Parent', phone: '+91 98765 43210', allergies: null };
+  assert.equal(await store.updatePatientAllergies('goodwell', value, ['Latex'], 'demo parent', '919876543210', 'staff-1', '2026-12-28T00:00:00.000Z'), true);
+  const [a, b, c, audit] = sent[0].TransactItems;
+  assert.deepEqual([a, b, c].map((row) => `${row.Update.Key.pk.S}|${row.Update.Key.sk.S}`), [
+    'CLINIC#goodwell#PATIENTS|PATIENT#p-1', 'CLINIC#goodwell#PATIENT_NAME|demo parent#p-1', 'CLINIC#goodwell#PATIENT_PHONE|919876543210#p-1']);
+  assert.match(a.Update.ConditionExpression, /attribute_not_exists\(#allergies\)/);
+  assert.equal(JSON.stringify(audit).includes('Latex'), false);
+  await store.updatePatientAllergies('goodwell', { ...value, allergies: [] }, ['Latex'], 'demo parent', '919876543210', 'staff-1', '2026-12-28T00:00:00.000Z');
+  assert.deepEqual(sent[1].TransactItems[0].Update.ExpressionAttributeValues[':before'], { L: [] });
+  const conflict = new DynamoWorkflowStore({ async send() {
+    throw Object.assign(new Error('x'), { name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'ConditionalCheckFailed' }] });
+  } }, 'clinical-staging');
+  assert.equal(await conflict.updatePatientAllergies('goodwell', value, [], 'demo parent', '919876543210', 'staff-1', '2026-12-28T00:00:00.000Z'), false);
+});
