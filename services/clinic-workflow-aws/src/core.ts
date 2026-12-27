@@ -15,7 +15,9 @@ export type AppointmentStatus = 'booked' | 'checked_in';
 export interface Session { clinicSlug: string; username: string; sub: string; csrfToken: string; expiresAt: number }
 export interface Clinic { slug: string; active: boolean; displayName?: string }
 export interface Membership { clinicSlug: string; username: string; cognitoUsername: string; sub: string; role: Role; active: boolean; displayName?: string }
-export interface Entitlements { clinicSlug: string; patient_intake: boolean; appointments: boolean; consultations: boolean; billing?: boolean }
+export interface Entitlements { clinicSlug: string; patient_intake: boolean; appointments: boolean; consultations: boolean; billing?: boolean;
+  /** Control Panel switch. Missing on clinics saved before it existed, which keep their pharmacy. */
+  pharmacy?: boolean }
 /** Printed under the doctor's name. Empty fields are left out, never guessed. */
 export interface DoctorDetails { qualifications: string; specialization: string; registrationNumber: string; registrationCouncil: string }
 export interface Doctor extends Partial<DoctorDetails> { id: string; displayName: string; active: boolean; staffSub?: string; detailsRevision?: number }
@@ -459,6 +461,10 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
             return result(403, { error: 'Role not allowed' });
           }
           if (endpoint.startsWith('billing/fulfillment') && modules?.consultations !== true) {
+            return result(403, { error: 'Module unavailable' });
+          }
+          // Without a pharmacy nobody gives out medicines, but reception can still finish the visit as "patient buys outside".
+          if (endpoint.startsWith('billing/fulfillment') && member.role === 'pharmacist' && modules?.pharmacy === false) {
             return result(403, { error: 'Module unavailable' });
           }
         } else if (isConsultation) {

@@ -456,6 +456,24 @@ test('manual fee after check-in stays open through prepayment and pharmacy until
     ['check_in', 'consultation_charge', 'payment', 'fulfillment', 'payment', 'receipt']);
 });
 
+test('with the pharmacy switched off the pharmacist is blocked and reception can still finish the visit', async () => {
+  const world = setupBilling();
+  assert.equal((await world.call('POST', `${API}/appointments/check-in`, { ...selected, operationId: IDS.checkIn })).status, 200);
+  assert.equal((await world.call('POST', `${API}/billing/consultation-charge`,
+    { ...selected, operationId: IDS.fee, expectedRevision: 1, amountPaise: 100_000 })).status, 200);
+  const encounter = world.finalize();
+  assert.equal((await world.call('POST', `${API}/billing/fulfillment/read`, selected, { role: 'pharmacist' })).status, 200, 'no saved switch keeps the pharmacy');
+  world.modules.get('goodwell').pharmacy = false;
+  const supply = { ...selected, operationId: IDS.fulfillment, expectedRevision: 2, prescriptionRevision: encounter.revision,
+    items: [{ prescriptionIndex: 0, quantity: 1, quantityUnit: 'tablet', unitPricePaise: 100, status: 'supplied' }], closeForCheckout: true };
+  for (const [path, payload] of [['fulfillment/read', selected], ['fulfillment', supply]]) {
+    const refused = await world.call('POST', `${API}/billing/${path}`, payload, { role: 'pharmacist' });
+    assert.deepEqual([refused.status, refused.body.error], [403, 'Module unavailable']);
+  }
+  const closed = await world.call('POST', `${API}/billing/fulfillment`, { ...supply, items: [], reason: 'patient_buys_outside' });
+  assert.equal(closed.status, 200, JSON.stringify(closed.body));
+});
+
 test('reception can close pharmacy when the patient buys medicines outside, then issue a fee-only receipt', async () => {
   const world = setupBilling();
   const key = `goodwell/${appointment.id}`;

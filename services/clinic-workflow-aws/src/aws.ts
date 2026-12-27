@@ -168,7 +168,8 @@ export class DynamoAuthStore implements AuthStore {
     if (!map) throw new Error('Invalid entitlements');
     return { clinicSlug: slug, patient_intake: bool(map, 'patient_intake'),
       appointments: bool(map, 'appointments'), consultations: optionalBool(map, 'consultations'),
-      billing: optionalBool(map, 'billing') };
+      billing: optionalBool(map, 'billing'),
+      ...(map.pharmacy === undefined ? {} : { pharmacy: bool(map, 'pharmacy') }) };
   }
   async getProfileAccess(slug: string): Promise<{ editRoles: Role[]; version: number } | null> {
     const item = await this.get(`CLINIC#${slug}`, 'PROFILE_ACCESS');
