@@ -6,6 +6,7 @@ import PrescriptionEmail from './PrescriptionEmail';
 import PharmacyFulfillment from './PharmacyFulfillment';
 import ReceptionRxActions, { type BookingPrefill } from './ReceptionRxActions';
 import PharmacyHandoverPrint from './PharmacyHandoverPrint';
+import { printDocument } from './PrintSheet';
 import type { FulfillmentDetail } from './billingApi';
 import { listFinalizedPrescriptions, readFinalizedPrescription, type PrescriptionQueueItem } from './prescriptionApi';
 import { pilotDateToday } from './workflowApi';
@@ -56,8 +57,7 @@ export default function PrescriptionHandoff({ clinicSlug, csrfToken, role, onSes
     const frame = window.requestAnimationFrame(() => {
       nextFrame = window.requestAnimationFrame(() => {
         if (!active) return;
-        try { window.print(); }
-        catch { setPrintSlip(null); }
+        void printDocument(`Pharmacy slip ${printSlip.clinicDate}`).catch(() => setPrintSlip(null));
       });
     });
     return () => {
@@ -178,7 +178,7 @@ export default function PrescriptionHandoff({ clinicSlug, csrfToken, role, onSes
               : detailError || !prescription ? <div role="alert" className="workflow-error"><p>{detailError || 'The selected prescription could not be verified.'}</p><button type="button" className="workflow-link" onClick={() => void openPrescription(selected)}>Retry prescription</button></div>
               : <><div className="prescription-handoff-person"><span className="eyebrow">SERVER-CONFIRMED FINAL</span><h5>{prescription.patient.fullName}</h5><p>{prescription.patient.ageYears} years at registration · {prescription.patient.sex}</p><p>Doctor: {prescription.doctor.displayName} · Finalized: {clinicTime(prescription.finalizedAt)}</p></div>
                 <h6>Doctor-entered medicines</h6><ol>{prescription.medications.map((medicine, index) => <li key={index}><strong>{medicine.name} {medicine.strength}</strong><p>Dose: {medicine.dose} · Route: {medicine.route}</p><p>{medicationTimingText(medicine)} · Duration: {medicine.duration}</p><p>Instructions: {medicine.instructions}</p></li>)}</ol>
-                <button type="button" className="workflow-action prescription-handoff-print" onClick={() => { setPrintSlip(null); window.requestAnimationFrame(() => window.print()); }}>Print finalized prescription</button>
+                <button type="button" className="workflow-action prescription-handoff-print" onClick={() => { setPrintSlip(null); window.requestAnimationFrame(() => void printDocument(`Prescription ${prescription.appointmentDate}`)); }}>Print finalized prescription</button>
                 {role !== 'pharmacist' && <PrescriptionEmail key={`${selected.appointmentId}:${selected.clinicDate}:${selected.finalizedAt}`} clinicSlug={clinicSlug} csrfToken={csrfToken} selection={selected} onAccessError={handleAccessError} onSendingChange={setEmailSending} />}
                 {role !== 'pharmacist' && onBookFollowUp && <ReceptionRxActions key={`rx:${selected.appointmentId}:${selected.clinicDate}:${selected.finalizedAt}`} clinicSlug={clinicSlug} csrfToken={csrfToken} selected={selected} prescription={prescription} onSessionLost={onSessionLost} onPendingChange={setClosePending} onBookFollowUp={onBookFollowUp} />}
                 {role === 'pharmacist' && <PharmacyFulfillment key={`${selected.appointmentId}:${selected.clinicDate}:${selected.finalizedAt}`} clinicSlug={clinicSlug} csrfToken={csrfToken} selected={selected} prescription={prescription} onSessionLost={onSessionLost} onPendingChange={setFulfillmentPending} onPrintSlip={setPrintSlip} />}
