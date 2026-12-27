@@ -52,7 +52,7 @@ export interface Medication {
 }
 export interface MedicineCatalogItem { id: string; name: string; strength: string; favorite: boolean }
 export interface PersonIdentity { id: string; fullName: string; ageYears: number; sex: string; allergies?: string[] | null }
-export interface DoctorIdentity { id: string; displayName: string }
+export interface DoctorIdentity { id: string; displayName: string; qualifications?: string; specialization?: string; registrationNumber?: string; registrationCouncil?: string }
 export interface ClinicIdentity { slug: string; displayName: string }
 export interface PrintableClinicIdentity extends ClinicIdentity {
   address: string | null;
@@ -172,7 +172,8 @@ function parsePatient(value: unknown): PersonIdentity {
   return value as unknown as PersonIdentity;
 }
 function parseDoctor(value: unknown): DoctorIdentity {
-  if (!isRecord(value) || !nonempty(value.id) || !nonempty(value.displayName)) throw new ConsultationApiError(null, 'Invalid doctor response');
+  if (!isRecord(value) || !nonempty(value.id) || !nonempty(value.displayName) ||
+      ['qualifications', 'specialization', 'registrationNumber', 'registrationCouncil'].some((field) => value[field] !== undefined && typeof value[field] !== 'string')) throw new ConsultationApiError(null, 'Invalid doctor response');
   return value as unknown as DoctorIdentity;
 }
 function parseClinic(value: unknown): ClinicIdentity {

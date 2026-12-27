@@ -21,13 +21,9 @@ export function PrescribedMedicines({ medications }: { medications: Medication[]
 export function NextVisit({ followUp }: { followUp: FollowUp }) {
   return <div className="sheet-next"><h3>Next visit: {formatDay(followUp.date)}</h3>{followUp.purpose && <p><strong>Purpose:</strong> {followUp.purpose}</p>}{followUp.bring && <p><strong>Please bring:</strong> {followUp.bring}</p>}</div>;
 }
-export function DoctorSignature({ name }: { name: string }) {
-  return <div className="sheet-sign"><div><p className="sheet-line">Doctor’s signature</p><p><strong>{name}</strong></p><Blank label="Reg. No." /></div></div>;
-}
-
 export default function PrescriptionPrint({ prescription }: { prescription: PrintablePrescription }) {
   const { patient, doctor, followUp } = prescription;
-  return <PrintSheet className="prescription-print" label="Finalized prescription print view" clinic={prescription.clinic}
+  return <PrintSheet className="prescription-print" label="Finalized prescription print view" clinic={prescription.clinic} doctor={doctor}
     title="Prescription" person={patient.fullName} reference={<>Date: <strong>{printDate(prescription.appointmentDate)}</strong></>}
     notice="DEMO COPY. NOT FOR CLINICAL USE." footer={<>Finalized in ClinicPluz on {printTime(prescription.finalizedAt)}. No automated clinical checks are made.</>}>
     <div className="sheet-meta">
@@ -37,6 +33,5 @@ export default function PrescriptionPrint({ prescription }: { prescription: Prin
     </div>
     <PrescribedMedicines medications={prescription.medications} />
     {followUp && <NextVisit followUp={followUp} />}
-    <DoctorSignature name={doctor.displayName} />
   </PrintSheet>;
 }

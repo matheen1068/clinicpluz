@@ -16,7 +16,9 @@ export interface Session { clinicSlug: string; username: string; sub: string; cs
 export interface Clinic { slug: string; active: boolean; displayName?: string }
 export interface Membership { clinicSlug: string; username: string; cognitoUsername: string; sub: string; role: Role; active: boolean; displayName?: string }
 export interface Entitlements { clinicSlug: string; patient_intake: boolean; appointments: boolean; consultations: boolean; billing?: boolean }
-export interface Doctor { id: string; displayName: string; active: boolean; staffSub?: string }
+/** Printed under the doctor's name. Empty fields are left out, never guessed. */
+export interface DoctorDetails { qualifications: string; specialization: string; registrationNumber: string; registrationCouncil: string }
+export interface Doctor extends Partial<DoctorDetails> { id: string; displayName: string; active: boolean; staffSub?: string; detailsRevision?: number }
 export interface MedicineCatalogItem { id: string; name: string; strength: string; active: boolean; favorite: boolean }
 export interface Schedule { timezone: string; openMinute: number; closeMinute: number; slotMinutes: number }
 export interface Patient {
@@ -47,6 +49,9 @@ export interface WorkflowStore {
   listDoctors(slug: string): Promise<Doctor[]>;
   listMedicines(slug: string): Promise<MedicineCatalogItem[]>;
   getDoctor(slug: string, id: string): Promise<Doctor | null>;
+  createDoctor(slug: string, doctor: Doctor, actorSub: string, at: string): Promise<boolean>;
+  saveDoctorDetails(slug: string, id: string, details: DoctorDetails, expectedRevision: number,
+    actorSub: string, at: string): Promise<boolean>;
   searchPatients(slug: string, kind: 'name' | 'phone', prefix: string): Promise<Patient[]>;
   getPatient(slug: string, id: string): Promise<Patient | null>;
   createPatient(slug: string, patient: Patient, nameKey: string, phoneKey: string, actorSub: string,
@@ -236,13 +241,39 @@ function publicAppointment(appointment: Appointment) {
   const { id, patientId, patientName, doctorId, doctorName, startAt, source, status } = appointment;
   return { id, patientId, patientName, doctorId, doctorName, startAt, source, status };
 }
-function printablePrescription(encounter: Encounter, profile: ClinicProfile, patient: Patient) {
+const DETAIL_LIMITS: Record<keyof DoctorDetails, number> = { qualifications: 120, specialization: 80, registrationNumber: 40, registrationCouncil: 80 };
+const DETAIL_FIELDS = Object.keys(DETAIL_LIMITS) as (keyof DoctorDetails)[];
+/** Plain ASCII so the emailed PDF can always print it. Empty text clears a field; null means invalid. */
+function doctorDetails(value: Record<string, unknown>): DoctorDetails | null {
+  const out = {} as DoctorDetails;
+  for (const field of DETAIL_FIELDS) {
+    const raw = value[field];
+    if (typeof raw !== 'string') return null;
+    const clean = raw.trim().replace(/\s+/g, ' ');
+    if (clean.length > DETAIL_LIMITS[field] || !/^[A-Za-z0-9 .,()&/'+-]*$/.test(clean)) return null;
+    out[field] = clean;
+  }
+  return out;
+}
+function doctorForAdmin(doctor: Doctor) {
+  return { id: doctor.id, displayName: doctor.displayName, active: doctor.active, linked: Boolean(doctor.staffSub),
+    detailsRevision: doctor.detailsRevision ?? 0,
+    ...Object.fromEntries(DETAIL_FIELDS.map((field) => [field, doctor[field] ?? ''])) };
+}
+/** Credentials are shown only when the roster entry still belongs to the person who finalized the visit. */
+function finalizedDoctor(encounter: Encounter, doctor: Doctor | null) {
+  const own = doctor && doctor.id === encounter.finalizedDoctorId && doctor.staffSub === encounter.finalizedBySub;
+  return { id: encounter.finalizedDoctorId!, displayName: encounter.finalizedByDisplayName!,
+    ...(own ? Object.fromEntries(DETAIL_FIELDS.filter((field) => doctor[field]).map((field) => [field, doctor[field]])) : {}) } as
+    { id: string; displayName: string } & Partial<DoctorDetails>;
+}
+function printablePrescription(encounter: Encounter, profile: ClinicProfile, patient: Patient, doctor: Doctor | null) {
   if (encounter.status !== 'finalized' || encounter.medications.length === 0) return undefined;
   if (!encounter.finalizedAt || !encounter.finalizedBySub || !encounter.finalizedByDisplayName ||
       encounter.finalizedDoctorId !== encounter.doctorId) throw new Error('Finalized clinician identity unavailable');
   return {
     clinic: clinicForPrint(profile),
-    doctor: { id: encounter.finalizedDoctorId, displayName: encounter.finalizedByDisplayName },
+    doctor: finalizedDoctor(encounter, doctor),
     patient: { id: patient.id, fullName: patient.fullName, ageYears: patient.ageYears, sex: patient.sex },
     appointmentDate: encounter.clinicDate, finalizedAt: encounter.finalizedAt,
     medications: encounter.medications.map(medicationForDisplay),
@@ -259,7 +290,7 @@ function finalizedPrescriptionMatches(encounter: Encounter | null, appointment: 
       medication.prescriberSub === encounter.finalizedBySub));
 }
 async function resolveFinalizedPrescription(store: WorkflowStore, clinicSlug: string,
-  appointmentId: string, clinicDate: string): Promise<{ appointment: Appointment; patient: Patient; encounter: Encounter } | null> {
+  appointmentId: string, clinicDate: string): Promise<{ appointment: Appointment; patient: Patient; encounter: Encounter; doctor: Doctor | null } | null> {
   const appointments = await store.listAppointments(clinicSlug, clinicDate);
   const appointment = appointments.find((row) => row.id === appointmentId && row.clinicDate === clinicDate);
   if (!appointment) return null;
@@ -270,7 +301,7 @@ async function resolveFinalizedPrescription(store: WorkflowStore, clinicSlug: st
   if (!patient || patient.id !== appointment.patientId) throw new Error('Invalid patient link');
   if (!encounter || encounter.status !== 'finalized' || encounter.medications.length === 0) return null;
   if (!finalizedPrescriptionMatches(encounter, appointment)) throw new Error('Invalid finalized prescription');
-  return { appointment, patient, encounter };
+  return { appointment, patient, encounter, doctor: await store.getDoctor(clinicSlug, appointment.doctorId) };
 }
 function maskEmail(value: string): string {
   const at = value.lastIndexOf('@');
@@ -280,7 +311,7 @@ function consultationResponse(encounter: Encounter, profile: ClinicProfile, pati
   if (encounter.status === 'finalized' && (!encounter.finalizedBySub || !encounter.finalizedByDisplayName ||
       encounter.finalizedDoctorId !== encounter.doctorId)) throw new Error('Finalized clinician identity unavailable');
   const shownDoctor = encounter.status === 'finalized' ?
-    { id: encounter.finalizedDoctorId!, displayName: encounter.finalizedByDisplayName! } :
+    finalizedDoctor(encounter, doctor) :
     { id: doctor.id, displayName: doctor.displayName };
   const publicEncounter: Record<string, unknown> = {
     appointmentId: encounter.appointmentId, clinicDate: encounter.clinicDate,
@@ -293,7 +324,7 @@ function consultationResponse(encounter: Encounter, profile: ClinicProfile, pati
   if (role !== 'doctor') return { encounter: publicEncounter };
   publicEncounter.note = encounter.note;
   publicEncounter.medications = encounter.medications.map(medicationForDisplay);
-  const prescription = printablePrescription(encounter, profile, patient);
+  const prescription = printablePrescription(encounter, profile, patient, doctor);
   return prescription ? { encounter: publicEncounter, printablePrescription: prescription } : { encounter: publicEncounter };
 }
 
@@ -353,7 +384,7 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
       try {
         if (!safeEqual(input.headers['x-clinicpluz-edge-key'] ?? '', config.edgeKey)) return result(403, { error: 'Forbidden' });
         if (input.headers.origin && input.headers.origin !== config.publicOrigin) return result(403, { error: 'Origin rejected' });
-        const match = /^\/api\/workflow\/clinics\/([a-z0-9-]+)\/(profile(?:\/logo(?:\/(?:prepare|complete))?)?|dashboard|daybook|doctors|patients(?:\/search)?|appointments(?:\/check-in)?|billing\/(?:config|episodes|read|consultation-fee\/read|consultation-charge|fulfillment(?:\/read)?|payments|receipt)|consultations(?:\/(?:read|vitals|allergies|draft|finalize|medicines\/search|history\/(?:list|detail)|prescriptions(?:\/read|\/email(?:\/preview)?)?))?)$/.exec(input.path);
+        const match = /^\/api\/workflow\/clinics\/([a-z0-9-]+)\/(profile(?:\/logo(?:\/(?:prepare|complete))?)?|dashboard|daybook|doctors(?:\/(?:details|add))?|patients(?:\/search)?|appointments(?:\/check-in)?|billing\/(?:config|episodes|read|consultation-fee\/read|consultation-charge|fulfillment(?:\/read)?|payments|receipt)|consultations(?:\/(?:read|vitals|allergies|draft|finalize|medicines\/search|history\/(?:list|detail)|prescriptions(?:\/read|\/email(?:\/preview)?)?))?)$/.exec(input.path);
         if (!match || !slug(match[1])) return result(404, { error: 'Not found' });
         const clinicSlug = match[1];
         const endpoint = match[2];
@@ -416,6 +447,8 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
               member.role !== 'doctor') {
             return result(403, { error: 'Role not allowed' });
           }
+        } else if (endpoint.startsWith('doctors/')) {
+          if (member.role !== 'clinic_admin') return result(403, { error: 'Role not allowed' });
         } else if (endpoint === 'dashboard' || endpoint === 'daybook') {
           if (member.role !== 'clinic_admin' && member.role !== 'receptionist' && member.role !== 'doctor') {
             return result(403, { error: 'Role not allowed' });
@@ -631,6 +664,36 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           const doctors = await store.listDoctors(clinicSlug);
           return result(200, { items: doctors.filter((doctor) => doctor.active).map(({ id, displayName }) => ({ id, displayName })) });
         }
+        if (input.method === 'GET' && endpoint === 'doctors/details' && !(input.queryString ?? '')) {
+          return result(200, { items: (await store.listDoctors(clinicSlug)).map(doctorForAdmin) });
+        }
+        if (input.method === 'POST' && endpoint === 'doctors/details' && !(input.queryString ?? '')) {
+          const request = body(input, 2048);
+          const details = request && hasOnly(request, ['doctorId', 'expectedRevision', ...DETAIL_FIELDS]) ? doctorDetails(request) : null;
+          if (!request || !details || typeof request.doctorId !== 'string' || !ID.test(request.doctorId) ||
+              !profileRevision(request.expectedRevision)) return result(400, { error: 'Invalid doctor details' });
+          const current = await store.getDoctor(clinicSlug, request.doctorId);
+          if (!current) return result(404, { error: 'Doctor not found' });
+          if ((current.detailsRevision ?? 0) !== request.expectedRevision || !await store.saveDoctorDetails(clinicSlug, current.id,
+            details, request.expectedRevision, session.sub, now().toISOString())) return result(409, { error: 'Doctor details changed; reload' });
+          return result(200, { doctor: doctorForAdmin({ ...current, ...details, detailsRevision: request.expectedRevision + 1 }) });
+        }
+        if (input.method === 'POST' && endpoint === 'doctors/add' && !(input.queryString ?? '')) {
+          const request = body(input, 512);
+          const username = request && hasOnly(request, ['username']) && typeof request.username === 'string' ? request.username.trim().toLowerCase() : '';
+          if (!/^[a-z0-9._@+-]{3,128}$/.test(username)) return result(400, { error: 'Invalid doctor username' });
+          // Only a person already given a doctor sign-in for this clinic can become bookable.
+          const staff = await auth.getMembership(clinicSlug, username);
+          if (!staff?.active || staff.clinicSlug !== clinicSlug || staff.role !== 'doctor' || !staff.displayName?.trim()) {
+            return result(404, { error: 'No active doctor sign-in with that username' });
+          }
+          if ((await store.listDoctors(clinicSlug)).some((row) => row.staffSub === staff.sub)) return result(409, { error: 'Doctor already added' });
+          // The id comes from the sign-in, so two people adding the same doctor at once cannot create two.
+          const doctor: Doctor = { id: `dr-${createHash('sha256').update(`${clinicSlug}\n${staff.sub}`).digest('hex').slice(0, 24)}`,
+            displayName: staff.displayName.trim(), active: true, staffSub: staff.sub };
+          if (!await store.createDoctor(clinicSlug, doctor, session.sub, now().toISOString())) return result(409, { error: 'Doctor already added' });
+          return result(201, { doctor: doctorForAdmin(doctor) });
+        }
         if (input.method === 'POST' && endpoint === 'consultations/medicines/search' && !(input.queryString ?? '')) {
           const request = body(input, 256);
           if (!request || !hasOnly(request, ['query']) || typeof request.query !== 'string') {
@@ -766,7 +829,7 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           if (!found) return result(404, { error: 'Prescription not found' });
           const profile = await currentProfile(store, clinic);
           return result(200, { status: 'finalized', prescriptionRevision: found.encounter.revision,
-            printablePrescription: printablePrescription(found.encounter, profile, found.patient) });
+            printablePrescription: printablePrescription(found.encounter, profile, found.patient, found.doctor) });
         }
         if (input.method === 'POST' && isPrescriptionEmail && !(input.queryString ?? '')) {
           const preview = endpoint.endsWith('/preview');
@@ -794,7 +857,7 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           const recipientMasked = maskEmail(recipient);
           if (preview) return result(200, { status: 'ready', recipientEmail: recipient, recipientMasked });
           const profile = await currentProfile(store, clinic);
-          const prescription = printablePrescription(found.encounter, profile, found.patient);
+          const prescription = printablePrescription(found.encounter, profile, found.patient, found.doctor);
           if (!prescription) return result(404, { error: 'Prescription not found' });
           let pdf: Uint8Array;
           try {

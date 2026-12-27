@@ -704,6 +704,19 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
   .print-sheet .sheet-logo { display: block; flex: none; width: auto; height: auto; max-width: 48mm; max-height: 24mm; object-fit: contain; }
   .print-sheet .sheet-head h1 { font-size: 19pt; font-weight: 700; line-height: 1.2; }
   .print-sheet .sheet-head p { font-size: 9.5pt; white-space: pre-wrap; }
+  .sheet-head > div:not(.sheet-doctor) { flex: 1; min-width: 0; }
+  .sheet-head .sheet-doctor { flex: none; max-width: 62mm; text-align: right; }
+  .print-sheet .sheet-head .sheet-doctor-name { font-size: 12pt; font-weight: 700; }
+  .sheet-doctor .sheet-blank { min-width: 48mm; }
+  .sheet-paid { display: flex; justify-content: space-between; align-items: flex-start; gap: 8mm; margin-top: 2mm; break-inside: avoid; }
+  .print-sheet .sheet-auto { margin-top: 3mm; color: #333; font-size: 9.5pt; }
+  .sheet-stamp { position: relative; flex: none; width: 44mm; height: 44mm; margin-right: 8mm; color: #1d4f91; transform: rotate(-8deg); }
+  .sheet-stamp svg { z-index: 1; position: absolute; inset: 0; width: 100%; height: 100%; }
+  .sheet-stamp circle { fill: none; stroke: currentColor; stroke-width: 3; } .sheet-stamp circle.is-thin { stroke-width: 1.2; }
+  .sheet-stamp text { fill: currentColor; font-weight: 700; letter-spacing: .5px; }
+  .sheet-stamp > div { position: absolute; inset: 18%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1.15; }
+  .print-sheet .sheet-stamp .sheet-logo { max-width: 25mm; max-height: 12mm; }
+  .sheet-stamp strong { font-size: 15pt; letter-spacing: 1px; } .sheet-stamp span { font-size: 7.5pt; font-weight: 700; }
   .sheet-title { display: flex; justify-content: space-between; align-items: baseline; gap: 6mm; margin: 5mm 0 3mm; }
   .print-sheet .sheet-title h2 { font-size: 14pt; font-weight: 700; }
   .sheet-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm 8mm; padding: 3mm 0; border-block: .5pt solid #777; }
@@ -742,3 +755,12 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
 }
 .patient-copy-print { display: none; }
 .patient-copy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .patient-copy-actions .workflow-action { margin: 0; }
+
+.doctors { display: grid; gap: 16px; }
+.doctor-card { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 24px; margin: 0; }
+.doctor-card h4, .doctor-add h4 { margin: 0 0 10px; } .doctor-card .workflow-action, .doctor-add .workflow-action { width: auto; margin-top: 14px; }
+.doctor-preview { align-self: start; padding: 14px; border: 1px dashed #b9d3c6; border-radius: 10px; font-size: 13px; line-height: 1.5; }
+.doctor-preview > span { display: block; margin-bottom: 8px; color: var(--cp-muted); font-size: 12px; } .doctor-preview p { margin: 0; overflow-wrap: anywhere; }
+.doctor-preview .sheet-doctor-name { font-weight: 700; font-size: 15px; } .doctor-preview .sheet-blank span { display: inline-block; width: 90px; border-bottom: 1px solid #777; }
+.doctor-add { margin: 0; } .doctor-add > div { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; } .doctor-add label { flex: 1 1 220px; }
+@media (max-width: 760px) { .doctor-card { grid-template-columns: minmax(0, 1fr); } }

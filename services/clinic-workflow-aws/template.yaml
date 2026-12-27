@@ -241,6 +241,15 @@ Resources:
         Doctors:
           Type: HttpApi
           Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/doctors', Method: GET, PayloadFormatVersion: '2.0' }
+        DoctorDetails:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/doctors/details', Method: GET, PayloadFormatVersion: '2.0' }
+        SaveDoctorDetails:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/doctors/details', Method: POST, PayloadFormatVersion: '2.0' }
+        AddDoctor:
+          Type: HttpApi
+          Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/doctors/add', Method: POST, PayloadFormatVersion: '2.0' }
         SearchPatients:
           Type: HttpApi
           Properties: { ApiId: !Ref WorkflowApi, Path: '/api/workflow/clinics/{slug}/patients/search', Method: POST, PayloadFormatVersion: '2.0' }
