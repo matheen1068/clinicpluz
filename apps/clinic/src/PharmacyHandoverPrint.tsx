@@ -21,7 +21,7 @@ export default function PharmacyHandoverPrint({ prescription, fulfillment }: Pro
     <div className="sheet-meta">
       <p><strong>Patient</strong><span>{fulfillment.patient.fullName}</span></p>
       <p><strong>Prescribed by</strong><span>{prescription.doctor.displayName}</span></p>
-      <Blank label="Address" /><Blank label="Drug licence" />
+      <Blank label="Drug licence" />
     </div>
     {supplied.length === 0 ? <p>No medicine supply has been recorded for this visit.</p> : <table className="sheet-table has-amount">
       <thead><tr><th scope="col">#</th><th scope="col">Medicine</th><th scope="col">Supplied</th><th scope="col">Maker, batch, expiry</th><th scope="col">Amount</th></tr></thead>

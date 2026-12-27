@@ -764,3 +764,9 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
 .doctor-preview .sheet-doctor-name { font-weight: 700; font-size: 15px; } .doctor-preview .sheet-blank span { display: inline-block; width: 90px; border-bottom: 1px solid #777; }
 .doctor-add { margin: 0; } .doctor-add > div { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; } .doctor-add label { flex: 1 1 220px; }
 @media (max-width: 760px) { .doctor-card { grid-template-columns: minmax(0, 1fr); } }
+
+.clinic-hours { margin: 0; } .clinic-hours h4 { margin: 0 0 10px; } .clinic-hours .workflow-action { width: auto; }
+.workflow-form.clinic-hours .hours-check, .workflow-form.clinic-hours .hours-days label { display: flex; align-items: center; gap: 8px; margin: 0; }
+.clinic-hours input[type=checkbox] { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; }
+.hours-days { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 14px 0; padding: 12px; border: 1px solid #dce8e0; border-radius: 9px; } .hours-days legend { padding: 0 4px; font-size: 12px; font-weight: 700; }
+.clinic-hours .workflow-fields { margin-top: 12px; } .clinic-hours .hours-check { margin-top: 10px !important; }

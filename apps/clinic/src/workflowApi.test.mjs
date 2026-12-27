@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  createAppointment, getAppointments, getDoctors, pilotDateToday, pilotSlotHasEnded, pilotSlotToIso,
+  createAppointment, getAppointments, getDoctors, pilotDateToday, slotHasEnded, slotToIso,
   registerPatient, searchPatients, WorkflowApiError,
 } from './workflowApi.ts';
 
@@ -142,16 +142,16 @@ test('successful walk-in booking accepts the server status instead of inventing 
 });
 
 test('the provisional 30-minute schedule uses Asia/Kolkata, independent of device timezone', () => {
-  assert.equal(pilotSlotToIso('2026-10-10', '09:30'), '2026-10-10T04:00:00.000Z');
-  assert.equal(pilotSlotToIso('2026-10-10', '18:00'), '2026-10-10T12:30:00.000Z');
-  assert.equal(pilotSlotToIso('2026-10-10', '18:30'), null);
-  assert.equal(pilotSlotToIso('2026-02-30', '09:30'), null);
+  assert.equal(slotToIso('2026-10-10', '09:30'), '2026-10-10T04:00:00.000Z');
+  assert.equal(slotToIso('2026-10-10', '18:00'), '2026-10-10T12:30:00.000Z');
+  assert.equal(slotToIso('2026-10-10', '18:15'), null);
+  assert.equal(slotToIso('2026-02-30', '09:30'), null);
   assert.equal(pilotDateToday(new Date('2026-10-09T20:00:00Z')), '2026-10-10');
 });
 
 test('a running slot remains bookable until its 30-minute window ends', () => {
-  const startAt = pilotSlotToIso('2026-10-12', '10:30');
+  const startAt = slotToIso('2026-10-12', '10:30');
   assert.ok(startAt);
-  assert.equal(pilotSlotHasEnded(startAt, Date.parse('2026-10-12T05:29:59Z')), false);
-  assert.equal(pilotSlotHasEnded(startAt, Date.parse('2026-10-12T05:30:00Z')), true);
+  assert.equal(slotHasEnded(startAt, Date.parse('2026-10-12T05:29:59Z')), false);
+  assert.equal(slotHasEnded(startAt, Date.parse('2026-10-12T05:30:00Z')), true);
 });

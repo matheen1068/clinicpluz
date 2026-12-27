@@ -20,7 +20,10 @@ export interface Entitlements { clinicSlug: string; patient_intake: boolean; app
 export interface DoctorDetails { qualifications: string; specialization: string; registrationNumber: string; registrationCouncil: string }
 export interface Doctor extends Partial<DoctorDetails> { id: string; displayName: string; active: boolean; staffSub?: string; detailsRevision?: number }
 export interface MedicineCatalogItem { id: string; name: string; strength: string; active: boolean; favorite: boolean }
-export interface Schedule { timezone: string; openMinute: number; closeMinute: number; slotMinutes: number }
+export interface ClinicSession { openMinute: number; closeMinute: number }
+/** openMinute/closeMinute span the whole day; sessions, when present, are the bookable parts of it. */
+export interface Schedule { timezone: string; openMinute: number; closeMinute: number; slotMinutes: number;
+  sessions?: ClinicSession[]; closedWeekdays?: number[]; revision?: number }
 export interface Patient {
   id: string; fullName: string; phone: string; ageYears: number; sex: Sex;
   email: string | null; contactPatientId: string | null; registeredAt: string;
@@ -46,6 +49,8 @@ export interface WorkflowStore {
     actorSub: string, at: string, action: 'profile.updated' | 'profile.logo_added' | 'profile.logo_removed'):
     Promise<boolean>;
   getSchedule(slug: string): Promise<Schedule | null>;
+  /** Fails when the saved hours are no longer at expectedRevision (0 = never saved from the app). */
+  saveSchedule(slug: string, schedule: Schedule, expectedRevision: number, actorSub: string, at: string): Promise<boolean>;
   listDoctors(slug: string): Promise<Doctor[]>;
   listMedicines(slug: string): Promise<MedicineCatalogItem[]>;
   getDoctor(slug: string, id: string): Promise<Doctor | null>;
@@ -211,6 +216,28 @@ function calendarDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
+const sessionsOf = (schedule: Schedule): ClinicSession[] =>
+  schedule.sessions?.length ? schedule.sessions : [{ openMinute: schedule.openMinute, closeMinute: schedule.closeMinute }];
+/** One or two half-hour-aligned sessions in order, and up to six weekly holidays (0 = Sunday). */
+function parseHours(sessions: unknown, closedWeekdays: unknown): { sessions: ClinicSession[]; closedWeekdays: number[] } | null {
+  if (!Array.isArray(sessions) || sessions.length < 1 || sessions.length > 2 || !Array.isArray(closedWeekdays) ||
+      closedWeekdays.length > 6 || new Set(closedWeekdays).size !== closedWeekdays.length ||
+      closedWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) return null;
+  const out: ClinicSession[] = [];
+  for (const row of sessions) {
+    if (!object(row) || !hasOnly(row, ['openMinute', 'closeMinute'])) return null;
+    const { openMinute, closeMinute } = row;
+    if (typeof openMinute !== 'number' || typeof closeMinute !== 'number' || !Number.isInteger(openMinute) || !Number.isInteger(closeMinute) ||
+        openMinute % 30 !== 0 || closeMinute % 30 !== 0 || openMinute < 0 || closeMinute > 1440 || openMinute >= closeMinute ||
+        (out.length > 0 && openMinute < out[0].closeMinute)) return null;
+    out.push({ openMinute, closeMinute });
+  }
+  return { sessions: out, closedWeekdays: [...(closedWeekdays as number[])].sort() };
+}
+function shownHours(schedule: Schedule | null) {
+  return schedule ? { sessions: sessionsOf(schedule).map(({ openMinute, closeMinute }) => ({ openMinute, closeMinute })),
+    closedWeekdays: schedule.closedWeekdays ?? [], revision: schedule.revision ?? 0 } : null;
+}
 function startTime(value: unknown, schedule: Schedule): { startAt: string; startUtc: string; clinicDate: string } | null {
   if (typeof value !== 'string') return null;
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):00(?:\.0{1,3})?(?:Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
@@ -230,7 +257,8 @@ function startTime(value: unknown, schedule: Schedule): { startAt: string; start
   const hour = Number(field('hour'));
   const minute = Number(field('minute'));
   const localMinute = hour * 60 + minute;
-  if (localMinute % 30 !== 0 || localMinute < schedule.openMinute || localMinute + 30 > schedule.closeMinute) return null;
+  if (localMinute % 30 !== 0 || (schedule.closedWeekdays ?? []).includes(new Date(`${localDate}T00:00:00Z`).getUTCDay()) ||
+      !sessionsOf(schedule).some((session) => localMinute >= session.openMinute && localMinute + 30 <= session.closeMinute)) return null;
   return { startAt: value, startUtc: parsed.toISOString(), clinicDate: localDate };
 }
 function publicPatient(patient: Patient) {
@@ -384,7 +412,7 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
       try {
         if (!safeEqual(input.headers['x-clinicpluz-edge-key'] ?? '', config.edgeKey)) return result(403, { error: 'Forbidden' });
         if (input.headers.origin && input.headers.origin !== config.publicOrigin) return result(403, { error: 'Origin rejected' });
-        const match = /^\/api\/workflow\/clinics\/([a-z0-9-]+)\/(profile(?:\/logo(?:\/(?:prepare|complete))?)?|dashboard|daybook|doctors(?:\/(?:details|add))?|patients(?:\/search)?|appointments(?:\/check-in)?|billing\/(?:config|episodes|read|consultation-fee\/read|consultation-charge|fulfillment(?:\/read)?|payments|receipt)|consultations(?:\/(?:read|vitals|allergies|draft|finalize|medicines\/search|history\/(?:list|detail)|prescriptions(?:\/read|\/email(?:\/preview)?)?))?)$/.exec(input.path);
+        const match = /^\/api\/workflow\/clinics\/([a-z0-9-]+)\/(profile(?:\/logo(?:\/(?:prepare|complete))?)?|dashboard|daybook|hours|doctors(?:\/(?:details|add))?|patients(?:\/search)?|appointments(?:\/check-in)?|billing\/(?:config|episodes|read|consultation-fee\/read|consultation-charge|fulfillment(?:\/read)?|payments|receipt)|consultations(?:\/(?:read|vitals|allergies|draft|finalize|medicines\/search|history\/(?:list|detail)|prescriptions(?:\/read|\/email(?:\/preview)?)?))?)$/.exec(input.path);
         if (!match || !slug(match[1])) return result(404, { error: 'Not found' });
         const clinicSlug = match[1];
         const endpoint = match[2];
@@ -445,6 +473,11 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
           if ((endpoint === 'consultations/draft' || endpoint === 'consultations/finalize' ||
               endpoint === 'consultations/medicines/search' || endpoint.startsWith('consultations/history/')) &&
               member.role !== 'doctor') {
+            return result(403, { error: 'Role not allowed' });
+          }
+        } else if (endpoint === 'hours') {
+          // Everyone who sees a day's slots may read the hours; only the clinic admin changes them.
+          if (input.method === 'GET' ? !VIEW_ROLES.has(member.role) && member.role !== 'doctor' : member.role !== 'clinic_admin') {
             return result(403, { error: 'Role not allowed' });
           }
         } else if (endpoint.startsWith('doctors/')) {
@@ -663,6 +696,23 @@ export function createWorkflowApp(auth: AuthStore, identity: StaffIdentity, stor
         if (input.method === 'GET' && endpoint === 'doctors' && !(input.queryString ?? '')) {
           const doctors = await store.listDoctors(clinicSlug);
           return result(200, { items: doctors.filter((doctor) => doctor.active).map(({ id, displayName }) => ({ id, displayName })) });
+        }
+        if (input.method === 'GET' && endpoint === 'hours' && !(input.queryString ?? '')) {
+          return result(200, { hours: shownHours(await store.getSchedule(clinicSlug)) });
+        }
+        if (input.method === 'POST' && endpoint === 'hours' && !(input.queryString ?? '')) {
+          const request = body(input, 1024);
+          const parsed = request && hasOnly(request, ['expectedRevision', 'sessions', 'closedWeekdays']) ? parseHours(request.sessions, request.closedWeekdays) : null;
+          if (!request || !parsed || !profileRevision(request.expectedRevision)) return result(400, { error: 'Invalid clinic hours' });
+          const current = await store.getSchedule(clinicSlug);
+          const next: Schedule = { timezone: current?.timezone ?? 'Asia/Kolkata', slotMinutes: 30,
+            openMinute: parsed.sessions[0].openMinute, closeMinute: parsed.sessions[parsed.sessions.length - 1].closeMinute,
+            ...parsed, revision: request.expectedRevision + 1 };
+          if ((current?.revision ?? 0) !== request.expectedRevision ||
+              !await store.saveSchedule(clinicSlug, next, request.expectedRevision, session.sub, now().toISOString())) {
+            return result(409, { error: 'Clinic hours changed; reload' });
+          }
+          return result(200, { hours: shownHours(next) });
         }
         if (input.method === 'GET' && endpoint === 'doctors/details' && !(input.queryString ?? '')) {
           return result(200, { items: (await store.listDoctors(clinicSlug)).map(doctorForAdmin) });
