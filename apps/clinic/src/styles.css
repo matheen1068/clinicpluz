@@ -550,6 +550,9 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
   .prescription-handoff[data-print-view="pharmacy-slip"] > :not(.pharmacy-handover-print) { display: none !important; }
   .prescription-handoff[data-print-view="pharmacy-slip"] > .pharmacy-handover-print { display: block !important; }
   .prescription-print, .billing-receipt-print { display: block !important; }
+  .billing[data-print-view="patient-copy"] > .billing-receipt-print { display: none !important; }
+  .billing[data-print-view="patient-copy"] > .patient-copy-print { display: block !important; }
+  .patient-copy-print > .print-sheet + .print-sheet { break-before: page; }
 }
 
 .clinic-profile-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 15px; color: #6e8475; font-size: 12px; }
@@ -731,4 +734,11 @@ select:focus-visible, input:focus-visible { outline: 3px solid #82d6a3; outline-
   .sheet-line { padding-top: 1.5mm; border-top: .75pt solid #111; }
   .sheet-foot { margin-top: 9mm; padding-top: 2mm; border-top: .5pt solid #777; break-inside: avoid; }
   .print-sheet .sheet-foot p { font-size: 8.5pt; }
+  .sheet-vitals { margin-top: 3mm; break-inside: avoid; }
+  .print-sheet .sheet-vitals h3 { font-size: 11pt; } .sheet-vitals h3 small { font-size: 9pt; font-weight: 400; }
+  .sheet-vitals dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5mm 6mm; margin: 1.5mm 0 0; }
+  .sheet-vitals dt { font-size: 9pt; } .sheet-vitals dd { margin: 0; font-weight: 700; }
+  .print-sheet .sheet-none { margin-top: 5mm; }
 }
+.patient-copy-print { display: none; }
+.patient-copy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .patient-copy-actions .workflow-action { margin: 0; }
