@@ -2,7 +2,7 @@ import type { Receipt } from './billingApi';
 import BillingReceiptPrint from './BillingReceiptPrint';
 import type { Encounter, PrintablePrescription } from './consultationApi';
 import { VITAL_FIELDS } from './consultationForm';
-import { DoctorSignature, NextVisit, PrescribedMedicines } from './PrescriptionPrint';
+import { NextVisit, PrescribedMedicines } from './PrescriptionPrint';
 import { Blank, PrintSheet, printDate, printTime, type Letterhead } from './PrintSheet';
 
 export interface PatientCopy {
@@ -19,14 +19,13 @@ export default function PatientCopyPrint({ copy, receipt, letterhead }: { copy: 
   const measured = vitals ? VITAL_FIELDS.filter(({ key }) => vitals[key] !== undefined && key !== 'diastolicBpMmHg') : [];
   return <div className="patient-copy-print">
     <PrintSheet className="visit-summary-print" label="Visit summary and prescription" person={patient.fullName}
-      clinic={prescription?.clinic ?? { ...letterhead, displayName: encounter.clinic.displayName }}
+      clinic={prescription?.clinic ?? { ...letterhead, displayName: encounter.clinic.displayName }} doctor={encounter.doctor}
       title={prescription ? 'Visit summary and prescription' : 'Visit summary'} reference={<>Date: <strong>{printDate(encounter.clinicDate)}</strong></>}
       notice="DEMO COPY. NOT FOR CLINICAL USE." footer={<>Finalized in ClinicPluz on {printTime(encounter.finalizedAt!)}. No automated clinical checks are made.</>}>
       <div className="sheet-meta">
         <p><strong>Patient</strong><span>{patient.fullName}</span></p>
         <p><strong>Age / Sex</strong><span>{patient.ageYears} years / {patient.sex}</span></p>
-        <p><strong>Doctor</strong><span>{encounter.doctor.displayName}</span></p>
-        <p><strong>Allergies</strong><span>{!patient.allergies ? 'Not recorded' : patient.allergies.length ? patient.allergies.join(', ') : 'None known'}</span></p>
+        <p className="is-wide"><strong>Allergies</strong><span>{!patient.allergies ? 'Not recorded' : patient.allergies.length ? patient.allergies.join(', ') : 'None known'}</span></p>
         <Blank label="Address" wide />
       </div>
       <div className="sheet-vitals"><h3>Vitals{vitals && <small> measured {printTime(vitals.observedAt)}</small>}</h3>
@@ -35,8 +34,7 @@ export default function PatientCopyPrint({ copy, receipt, letterhead }: { copy: 
       </div>
       {prescription ? <PrescribedMedicines medications={prescription.medications} /> : <p className="sheet-none">No medicines were prescribed at this visit.</p>}
       {encounter.followUp && <NextVisit followUp={encounter.followUp} />}
-      <DoctorSignature name={encounter.doctor.displayName} />
     </PrintSheet>
-    <BillingReceiptPrint receipt={receipt} letterhead={letterhead} />
+    <BillingReceiptPrint receipt={receipt} letterhead={letterhead} doctor={encounter.doctor} />
   </div>;
 }

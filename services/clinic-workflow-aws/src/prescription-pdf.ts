@@ -4,7 +4,8 @@ import type { FollowUp, Medication } from './consultation.ts';
 export interface PrescriptionDocument {
   clinic: { slug: string; displayName: string; address?: string | null; phone?: string | null;
     email?: string | null; logoUrl?: string | null };
-  doctor: { id: string; displayName: string };
+  doctor: { id: string; displayName: string; qualifications?: string; specialization?: string;
+    registrationNumber?: string; registrationCouncil?: string };
   patient: { id: string; fullName: string; ageYears: number; sex: string };
   appointmentDate: string;
   finalizedAt: string;
@@ -40,6 +41,8 @@ export async function renderPrescriptionPdf(document: PrescriptionDocument,
     `Patient: ${printable(document.patient.fullName)} (ID: ${printable(document.patient.id)})`,
     `Age at registration: ${document.patient.ageYears}; Sex: ${printable(document.patient.sex)}`,
     `Doctor: ${printable(document.doctor.displayName)} (ID: ${printable(document.doctor.id)})`,
+    ...(document.doctor.qualifications ? [`Qualifications: ${printable(document.doctor.qualifications)}`] : []),
+    ...(document.doctor.registrationNumber ? [`Registration no: ${printable(document.doctor.registrationNumber)}${document.doctor.registrationCouncil ? ` (${printable(document.doctor.registrationCouncil)})` : ''}`] : []),
     `Appointment date: ${printable(document.appointmentDate)}`,
     `Finalized at: ${printable(document.finalizedAt)}`,
     '',

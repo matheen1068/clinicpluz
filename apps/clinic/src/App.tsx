@@ -21,9 +21,10 @@ import Daybook from './Daybook';
 import type { BookingPrefill } from './ReceptionRxActions';
 import Dashboard from './Dashboard';
 import ClinicProfile from './ClinicProfile';
+import Doctors from './Doctors';
 import { ClinicProfileApiError, getClinicProfile, type ClinicProfile as ClinicProfileRecord } from './clinicProfileApi';
 
-type ClinicModule = 'dashboard' | 'reception' | 'vitals' | 'consultation' | 'prescriptions' | 'billing' | 'daybook' | 'profile';
+type ClinicModule = 'dashboard' | 'reception' | 'vitals' | 'consultation' | 'prescriptions' | 'billing' | 'daybook' | 'profile' | 'doctors';
 
 type View =
   | { kind: 'checking' }
@@ -317,6 +318,7 @@ function SignedInShell({ bootstrap, session, onSignedOut, onUnverified }: { boot
   const canBilling = session.user.role === 'clinic_admin' || session.user.role === 'receptionist';
   // All signed-in staff can inspect clinic contact details; the profile API decides who may edit.
   const canProfile = true;
+  const canDoctors = session.user.role === 'clinic_admin';
 
   useEffect(() => { setActiveModule(session.user.role === 'doctor' || session.user.role === 'receptionist' || session.user.role === 'clinic_admin' ? 'dashboard' : session.user.role === 'pharmacist' ? 'prescriptions' : 'reception'); }, [session.user.role]);
   useEffect(() => {
@@ -346,8 +348,8 @@ function SignedInShell({ bootstrap, session, onSignedOut, onUnverified }: { boot
     if (next === activeModule || consultationPending || profilePending ||
         ((activeModule === 'consultation' || activeModule === 'vitals') && consultationDirty &&
           !window.confirm('Leave this visit with unsaved or unverified changes?')) ||
-        (activeModule === 'profile' && profileDirty &&
-          !window.confirm('Leave clinic details with unsaved changes?'))) return;
+        ((activeModule === 'profile' || activeModule === 'doctors') && profileDirty &&
+          !window.confirm('Leave this page with unsaved changes?'))) return;
     setActiveModule(next);
   }
 
@@ -372,7 +374,7 @@ function SignedInShell({ bootstrap, session, onSignedOut, onUnverified }: { boot
   return (
     <div className="workspace-shell">
       <header className="workspace-header"><div className="workspace-header-main">{clinicLogoUrl ? <img className="workspace-header-logo" src={clinicLogoUrl} alt="" onError={() => setClinicLogoUrl(null)} /> : <ClinicMark light />}<div><span className="eyebrow">CLINIC WORKSPACE · {session.clinicSlug}</span><h2>{clinicDisplayName}</h2><p className="workspace-subtitle">Signed in as <strong>{session.user.displayName}</strong> <span className={`workspace-role workspace-role--${session.user.role}`}>{ROLE_LABELS[session.user.role]}</span></p></div></div><div className="workspace-header-actions"><span className="session-badge">● Secure session</span><button className="secondary-button" type="button" onClick={handleSignOut} disabled={busy || consultationPending || profilePending}>{busy ? 'Signing out…' : consultationPending || profilePending ? 'Saving…' : 'Sign out'} <ArrowIcon /></button></div></header>
-      {(canDashboard || canReception || canVitals || canConsultation || canPrescriptions || canBilling || canProfile) && <nav className="workspace-nav" aria-label="Clinic modules">{canDashboard && <button type="button" aria-current={activeModule === 'dashboard' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('dashboard')}>Dashboard</button>}{canReception && <button type="button" aria-current={activeModule === 'reception' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('reception')}>Reception</button>}{canVitals && <button type="button" aria-current={activeModule === 'vitals' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('vitals')}>Vitals</button>}{canConsultation && <button type="button" aria-current={activeModule === 'consultation' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('consultation')}>Consultations</button>}{canPrescriptions && <button type="button" aria-current={activeModule === 'prescriptions' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('prescriptions')}>Prescriptions</button>}{canBilling && <button type="button" aria-current={activeModule === 'billing' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('billing')}>Billing</button>}{canDashboard && <button type="button" aria-current={activeModule === 'daybook' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('daybook')}>Daybook</button>}{canProfile && <button type="button" aria-current={activeModule === 'profile' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('profile')}>Clinic details</button>}</nav>}
+      {(canDashboard || canReception || canVitals || canConsultation || canPrescriptions || canBilling || canProfile) && <nav className="workspace-nav" aria-label="Clinic modules">{canDashboard && <button type="button" aria-current={activeModule === 'dashboard' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('dashboard')}>Dashboard</button>}{canReception && <button type="button" aria-current={activeModule === 'reception' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('reception')}>Reception</button>}{canVitals && <button type="button" aria-current={activeModule === 'vitals' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('vitals')}>Vitals</button>}{canConsultation && <button type="button" aria-current={activeModule === 'consultation' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('consultation')}>Consultations</button>}{canPrescriptions && <button type="button" aria-current={activeModule === 'prescriptions' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('prescriptions')}>Prescriptions</button>}{canBilling && <button type="button" aria-current={activeModule === 'billing' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('billing')}>Billing</button>}{canDashboard && <button type="button" aria-current={activeModule === 'daybook' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('daybook')}>Daybook</button>}{canProfile && <button type="button" aria-current={activeModule === 'profile' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('profile')}>Clinic details</button>}{canDoctors && <button type="button" aria-current={activeModule === 'doctors' ? 'page' : undefined} disabled={consultationPending || profilePending} onClick={() => selectModule('doctors')}>Doctors</button>}</nav>}
       {activeModule === 'dashboard' && canDashboard && <Dashboard clinicSlug={session.clinicSlug} role={session.user.role as 'doctor' | 'receptionist' | 'clinic_admin'} onSessionLost={onUnverified} />}
       {activeModule === 'reception' && canReception && <Workflow clinicSlug={session.clinicSlug} csrfToken={session.csrfToken} role={session.user.role} onSessionLost={onUnverified} onPendingChange={setConsultationPending} prefill={bookingPrefill} />}
       {activeModule === 'vitals' && canVitals && <Consultation clinicSlug={session.clinicSlug} csrfToken={session.csrfToken} role={session.user.role} onSessionLost={onUnverified} onDirtyChange={setConsultationDirty} onPendingChange={setConsultationPending} />}
@@ -381,6 +383,7 @@ function SignedInShell({ bootstrap, session, onSignedOut, onUnverified }: { boot
       {activeModule === 'daybook' && canDashboard && <Daybook clinicSlug={session.clinicSlug} clinicName={clinicDisplayName} role={session.user.role as 'doctor' | 'receptionist' | 'clinic_admin'} onSessionLost={onUnverified} />}
       {activeModule === 'billing' && canBilling && <Billing clinicSlug={session.clinicSlug} csrfToken={session.csrfToken} role={session.user.role === 'clinic_admin' ? 'clinic_admin' : 'receptionist'} onSessionLost={onUnverified} onPendingChange={setConsultationPending} />}
       {activeModule === 'profile' && canProfile && <ClinicProfile clinicSlug={session.clinicSlug} csrfToken={session.csrfToken} onSessionLost={onUnverified} onDirtyChange={setProfileDirty} onPendingChange={setProfilePending} onIdentityChange={updateIdentity} />}
+      {activeModule === 'doctors' && canDoctors && <Doctors clinicSlug={session.clinicSlug} csrfToken={session.csrfToken} onSessionLost={onUnverified} onDirtyChange={setProfileDirty} onPendingChange={setProfilePending} />}
       {!canDashboard && !canReception && !canVitals && !canConsultation && !canPrescriptions && !canBilling && activeModule !== 'profile' && <section className="workflow-access" role="status"><h3>No clinic modules assigned</h3><p>Contact your clinic administrator for access to an enabled module.</p></section>}
     </div>
   );

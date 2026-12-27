@@ -4,7 +4,7 @@ import {
 } from '@aws-sdk/client-dynamodb';
 import { CognitoIdentityProviderClient, AdminGetUserCommand } from '@aws-sdk/client-cognito-identity-provider';
 import type {
-  Appointment, AuthStore, Clinic, Doctor, Entitlements, Membership, MedicineCatalogItem, Patient,
+  Appointment, AuthStore, Clinic, Doctor, DoctorDetails, Entitlements, Membership, MedicineCatalogItem, Patient,
   Role, Session, StaffIdentity, WorkflowStore, Sex, Source, AppointmentStatus, Schedule,
 } from './core.js';
 import type { Encounter } from './consultation.js';
@@ -70,8 +70,11 @@ function patientFields(value: Patient): Item {
 }
 function doctor(item: Item): Doctor {
   const staffSub = (item.staffSub as { S?: string } | undefined)?.S;
+  const detail = (name: string) => item[name] === undefined ? {} : { [name]: (item[name] as { S?: string }).S ?? '' };
   return { id: string(item, 'id'), displayName: string(item, 'displayName'), active: bool(item, 'active'),
-    ...(staffSub ? { staffSub } : {}) };
+    ...(staffSub ? { staffSub } : {}), ...detail('qualifications'), ...detail('specialization'),
+    ...detail('registrationNumber'), ...detail('registrationCouncil'),
+    ...(item.detailsRevision === undefined ? {} : { detailsRevision: integer(item, 'detailsRevision') }) };
 }
 function medicine(item: Item): MedicineCatalogItem {
   const id = string(item, 'id');
@@ -271,6 +274,41 @@ export class DynamoWorkflowStore implements WorkflowStore {
   async getDoctor(slug: string, id: string): Promise<Doctor | null> {
     const item = await this.get(`CLINIC#${slug}#DOCTORS`, `DOCTOR#${id}`);
     return item ? doctor(item) : null;
+  }
+  private async writeWithAudit(slug: string, write: TransactWriteItem, action: string, actorSub: string, at: string, targetId: string): Promise<boolean> {
+    try {
+      await this.client.send(new TransactWriteItemsCommand({ TransactItems: [write,
+        { Put: { TableName: this.table, Item: {
+          pk: s(`CLINIC#${slug}#AUDIT`), sk: s(`${at}#${randomUUID()}`),
+          action: s(action), actorSub: s(actorSub), targetId: s(targetId), at: s(at),
+        }, ConditionExpression: 'attribute_not_exists(pk)' } },
+      ] }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TransactionCanceledException') {
+        const reasons = (error as Error & { CancellationReasons?: Array<{ Code?: string }> }).CancellationReasons;
+        if (reasons?.some((reason) => reason.Code === 'ConditionalCheckFailed')) return false;
+      }
+      throw error;
+    }
+  }
+  async createDoctor(slug: string, value: Doctor, actorSub: string, at: string): Promise<boolean> {
+    if (!value.staffSub) throw new Error('Doctor needs a staff sign-in');
+    return this.writeWithAudit(slug, { Put: { TableName: this.table, Item: {
+      pk: s(`CLINIC#${slug}#DOCTORS`), sk: s(`DOCTOR#${value.id}`), id: s(value.id),
+      displayName: s(value.displayName), active: { BOOL: value.active }, staffSub: s(value.staffSub),
+    }, ConditionExpression: 'attribute_not_exists(pk)' } }, 'doctor.added', actorSub, at, value.id);
+  }
+  async saveDoctorDetails(slug: string, id: string, details: DoctorDetails, expectedRevision: number,
+    actorSub: string, at: string): Promise<boolean> {
+    return this.writeWithAudit(slug, { Update: { TableName: this.table,
+      Key: { pk: s(`CLINIC#${slug}#DOCTORS`), sk: s(`DOCTOR#${id}`) },
+      UpdateExpression: 'SET qualifications = :q, specialization = :s, registrationNumber = :n, registrationCouncil = :c, detailsRevision = :next',
+      ConditionExpression: `id = :id AND ${expectedRevision === 0 ? 'attribute_not_exists(detailsRevision)' : 'detailsRevision = :expected'}`,
+      ExpressionAttributeValues: { ':q': s(details.qualifications), ':s': s(details.specialization),
+        ':n': s(details.registrationNumber), ':c': s(details.registrationCouncil), ':next': n(expectedRevision + 1), ':id': s(id),
+        ...(expectedRevision === 0 ? {} : { ':expected': n(expectedRevision) }) },
+    } }, 'doctor.details_updated', actorSub, at, id);
   }
   async searchPatients(slug: string, kind: 'name' | 'phone', prefix: string): Promise<Patient[]> {
     const partition = kind === 'name' ? 'PATIENT_NAME' : 'PATIENT_PHONE';

@@ -149,3 +149,16 @@ test('allergy update changes the patient and both search copies in one guarded t
   } }, 'clinical-staging');
   assert.equal(await conflict.updatePatientAllergies('goodwell', value, [], 'demo parent', '919876543210', 'staff-1', '2026-12-28T00:00:00.000Z'), false);
 });
+
+test('doctor rows are created once and details are revision-guarded', async () => {
+  const sent = [];
+  const store = new DynamoWorkflowStore({ async send(command) { sent.push(command.input); return {}; } }, 'clinical-staging');
+  await store.createDoctor('goodwell', { id: 'dr-1', displayName: 'Dr Demo', active: true, staffSub: 'sub-1' }, 'admin', '2026-12-28T00:00:00.000Z');
+  assert.equal(sent[0].TransactItems[0].Put.ConditionExpression, 'attribute_not_exists(pk)');
+  assert.equal(sent[0].TransactItems[0].Put.Item.sk.S, 'DOCTOR#dr-1');
+  const details = { qualifications: 'MBBS', specialization: '', registrationNumber: '1', registrationCouncil: '' };
+  await store.saveDoctorDetails('goodwell', 'dr-1', details, 0, 'admin', '2026-12-28T00:00:00.000Z');
+  await store.saveDoctorDetails('goodwell', 'dr-1', details, 4, 'admin', '2026-12-28T00:00:00.000Z');
+  assert.match(sent[1].TransactItems[0].Update.ConditionExpression, /attribute_not_exists\(detailsRevision\)/);
+  assert.deepEqual(sent[2].TransactItems[0].Update.ExpressionAttributeValues[':expected'], { N: '4' });
+});

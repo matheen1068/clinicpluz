@@ -148,6 +148,16 @@ function setup(options = {}) {
     async listDoctors(slug) { return doctors.get(slug) ?? []; },
     async listMedicines(slug) { return medicines.get(slug) ?? []; },
     async getDoctor(slug, id) { return (doctors.get(slug) ?? []).find((doctor) => doctor.id === id) ?? null; },
+    async createDoctor(slug, doctor, actorSub, at) {
+      if (!doctors.has(slug)) doctors.set(slug, []);
+      if (doctors.get(slug).some((row) => row.id === doctor.id)) return false;
+      doctors.get(slug).push(doctor); audit.push({ action: 'doctor.added', slug, actorSub, at }); return true;
+    },
+    async saveDoctorDetails(slug, id, details, expectedRevision, actorSub, at) {
+      const row = doctors.get(slug).find((doctor) => doctor.id === id);
+      if ((row.detailsRevision ?? 0) !== expectedRevision) return false;
+      Object.assign(row, details, { detailsRevision: expectedRevision + 1 }); audit.push({ action: 'doctor.details_updated', slug, actorSub, at }); return true;
+    },
     async searchPatients(slug, kind, prefix) {
       return [...(patients.get(slug)?.values() ?? [])].filter((patient) =>
         kind === 'name' ? patient.fullName.toLowerCase().startsWith(prefix)
@@ -1325,4 +1335,44 @@ test('allergies can be recorded and corrected from a visit without touching the 
   const audits = world.audit.filter((entry) => entry.action === 'patient.allergies_updated');
   assert.equal(audits.length, 3);
   assert.ok(!JSON.stringify(audits).includes('Latex'));
+});
+
+test('clinic admin adds a doctor from a doctor sign-in and sets printed credentials', async () => {
+  const world = setup();
+  const admin = { cookies: [`__Host-cpz_session=${ADMIN_COOKIE}`] };
+  const base = `${ROOT}/goodwell/doctors`;
+  const details = { qualifications: 'MBBS, MD (General Medicine)', specialization: 'Physician', registrationNumber: 'TNMC 12345', registrationCouncil: 'Tamil Nadu Medical Council' };
+  for (const who of [doctorSession, nurseSession, pharmacistSession, {}]) {
+    assert.equal((await world.call('GET', `${base}/details`, undefined, who)).status, 403);
+    assert.equal((await world.call('POST', `${base}/add`, { username: 'doctor1' }, who)).status, 403);
+  }
+  const listed = await world.call('GET', `${base}/details`, undefined, admin);
+  assert.deepEqual(listed.body.items[0], { id: 'd1', displayName: 'Dr One', active: true, linked: true, detailsRevision: 0,
+    qualifications: '', specialization: '', registrationNumber: '', registrationCouncil: '' });
+  assert.ok(!JSON.stringify(listed.body).includes('doctor-sub'));
+  const save = (extra = {}, who = admin) => world.call('POST', `${base}/details`, { doctorId: 'd1', expectedRevision: 0, ...details, ...extra }, who);
+  assert.equal((await save({ qualifications: '<b>' })).status, 400);
+  assert.equal((await save({ registrationNumber: 'x'.repeat(41) })).status, 400);
+  assert.equal((await save({ doctorId: 'missing' })).status, 404);
+  assert.equal((await save({}, { ...admin, headers: { 'x-csrf-token': 'wrong' } })).status, 403);
+  assert.equal((await save()).body.doctor.detailsRevision, 1);
+  assert.equal((await save()).status, 409);
+
+  assert.equal((await world.call('POST', `${base}/add`, { username: 'nurse' }, admin)).status, 404);
+  assert.equal((await world.call('POST', `${base}/add`, { username: 'doctor1' }, admin)).status, 409);
+  world.members.set('goodwell/doctor3', { clinicSlug: 'goodwell', username: 'doctor3', cognitoUsername: 'c3', sub: 'doctor-sub-3', displayName: 'Dr Three', role: 'doctor', active: true });
+  const added = await world.call('POST', `${base}/add`, { username: ' Doctor3 ' }, admin);
+  assert.equal(added.status, 201); assert.match(added.body.doctor.id, /^dr-[0-9a-f]{24}$/);
+  assert.equal((await world.call('POST', `${base}/add`, { username: 'doctor3' }, admin)).status, 409);
+  assert.ok((await world.call('GET', base)).body.items.some((row) => row.displayName === 'Dr Three'));
+
+  const selected = await seedAppointment(world);
+  await world.call('POST', `${consultationBase}/draft`, { ...selected, expectedRevision: 0, note, medications }, doctorSession);
+  const done = await world.call('POST', `${consultationBase}/finalize`, { ...selected, expectedRevision: 1 }, doctorSession);
+  assert.deepEqual(done.body.printablePrescription.doctor, { id: 'd1', displayName: 'Dr One', ...details });
+  const handoff = () => world.call('POST', `${consultationBase}/prescriptions/read`, selected);
+  assert.deepEqual((await handoff()).body.printablePrescription.doctor, { id: 'd1', displayName: 'Dr One', ...details });
+  // If the roster entry is handed to someone else, their degree must never appear under the original doctor's name.
+  world.doctors.get('goodwell')[0].staffSub = 'doctor-sub-2';
+  assert.deepEqual((await handoff()).body.printablePrescription.doctor, { id: 'd1', displayName: 'Dr One' });
 });
