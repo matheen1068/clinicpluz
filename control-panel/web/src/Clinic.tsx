@@ -7,7 +7,8 @@ import { Confirm, Door, Notice, Switch, TextField, day, useAction, usePanel } fr
 function PeopleTab({ clinic }: { clinic: ClinicSummary }) {
   const { api, reload } = usePanel();
   const [people, setPeople] = useState<Person[] | null>(null); const [logins, setLogins] = useState<Record<string, Login>>({});
-  const [failed, setFailed] = useState(false); const [inviting, setInviting] = useState(false); const [selected, setSelected] = useState<Person | null>(null);
+  const [failed, setFailed] = useState(false); const [inviting, setInviting] = useState(false); const [chosen, setSelected] = useState<Person | null>(null);
+  const selected = chosen && ((people ?? []).find((item) => item.username === chosen.username) ?? chosen);
   const load = useCallback(async () => {
     setFailed(false);
     try { setPeople(await api.staff(clinic.slug)); } catch { setFailed(true); return; }

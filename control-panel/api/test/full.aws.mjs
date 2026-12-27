@@ -173,6 +173,10 @@ test('a delete that dies can be pressed again after it has clearly stopped', asy
   assert.equal((await aws.call('POST', `${api}/clinics/stuck/offboarding/delete`, { confirmSlug: 'stuck' })).status, 202);
   assert.equal((await aws.call('POST', `${api}/clinics/stuck/offboarding/delete`, { confirmSlug: 'stuck' })).body.code, 'too_early');
   assert.equal((await aws.call('POST', `${api}/clinics/stuck/offboarding/cancel`, {})).body.code, 'deleting');
+  // Halfway through, the overview still loads and shows the clinic as leaving.
+  await aws.dynamo.send(new aws.DeleteItemCommand({ TableName: 'auth', Key: { pk: { S: 'CLINIC#stuck' }, sk: { S: 'ENTITLEMENTS' } } }));
+  const midway = await aws.call('GET', `${api}/overview`);
+  assert.deepEqual([midway.status, midway.body.clinics.find((item) => item.slug === 'stuck').offboarding.status], [200, 'deleting']);
   aws.state.holdDeletion = false; aws.state.now = new Date(Date.now() + 8 * DAY + 21 * 60000);
   assert.equal((await aws.call('POST', `${api}/clinics/stuck/offboarding/delete`, { confirmSlug: 'stuck' })).status, 202);
   await aws.state.pending;

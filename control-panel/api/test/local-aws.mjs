@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { DynamoDBClient, CreateTableCommand, PutItemCommand, ScanCommand, GetItemCommand, UpdateItemCommand } = await import('@aws-sdk/client-dynamodb');
+const { DynamoDBClient, CreateTableCommand, PutItemCommand, ScanCommand, GetItemCommand, DeleteItemCommand } = await import('@aws-sdk/client-dynamodb');
 const { CognitoIdentityProviderClient, CreateUserPoolCommand, AdminGetUserCommand, AdminCreateUserCommand, AdminSetUserPasswordCommand } = await import('@aws-sdk/client-cognito-identity-provider');
 const { S3Client, CreateBucketCommand, PutObjectCommand, ListObjectsV2Command } = await import('@aws-sdk/client-s3');
 const { createControlApp } = await import('../src/core.ts');
@@ -66,5 +66,5 @@ export async function startLocalAws() {
     setPassword: (Username) => cognito.send(new AdminSetUserPasswordCommand({ UserPoolId: pool, Username, Password: 'Correct-Horse-9', Permanent: true })),
     logo: (Key) => s3.send(new PutObjectCommand({ Bucket: 'logos', Key, Body: 'x' })),
     logos: async () => ((await s3.send(new ListObjectsV2Command({ Bucket: 'logos' }))).Contents ?? []).map((file) => file.Key),
-    UpdateItemCommand, stop: () => server.kill() };
+    DeleteItemCommand, stop: () => server.kill() };
 }

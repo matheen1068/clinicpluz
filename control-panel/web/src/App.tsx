@@ -36,10 +36,12 @@ export default function App() {
   }, []);
   useEffect(() => { const change = () => { setPath(route()); window.scrollTo(0, 0); }; window.addEventListener('hashchange', change); return () => window.removeEventListener('hashchange', change); }, []);
   const api = useMemo(() => createApi(() => { const value = current.current; return value && value.expiresAt > Date.now() + 5000 ? value.accessToken : null; }, () => setEnded(true)), []);
-  const reload = useCallback(async () => { setOverview(await api.overview()); }, [api]);
-  const first = useCallback(async () => { setLoadError(''); try { await reload(); } catch (problem) { setLoadError(problemText(problem instanceof Problem ? problem.code : 'server')); } }, [reload]);
+  const load = useCallback(async () => { setOverview(await api.overview()); }, [api]);
+  const first = useCallback(async () => { setLoadError(''); try { await load(); } catch (problem) { setLoadError(problemText(problem instanceof Problem ? problem.code : 'server')); } }, [load]);
   useEffect(() => { if (session) void first(); }, [session, first]);
   const say = useCallback((text: string) => { setMessage(text); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setMessage(''), 7000); }, []);
+  // The change itself is already saved when this runs, so a failed refresh must not look like a failed change.
+  const reload = useCallback(() => load().catch(() => say('Saved, but this page could not refresh. Reload it to see the latest.')), [load, say]);
   const panel = useMemo(() => overview && { api, overview, reload, say, clinicOrigin }, [api, overview, reload, say]);
   const [page = '', slug = '', tab = 'people'] = path;
   useEffect(() => { document.title = `${page === 'clinics' ? overview?.clinics.find((item) => item.slug === slug)?.displayName ?? 'Clinic' : page === 'add' ? 'Add a clinic' : page ? page[0].toUpperCase() + page.slice(1) : 'Clinics'} | ClinicPluz control panel`; }, [page, slug, overview]);

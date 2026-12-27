@@ -25,7 +25,7 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'warn' | '
   return <div className={`notice notice-${tone}`} role={tone === 'bad' ? 'alert' : undefined}>{children}</div>;
 }
 /** Runs one change at a time, shows what went wrong in plain words, and refreshes stale data after a conflict. */
-export function useAction() {
+export function useAction(refresh?: () => Promise<void>) {
   const { reload } = usePanel();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -36,7 +36,7 @@ export function useAction() {
     try { await work(); return true; } catch (problem) {
       const code = problem instanceof Problem ? problem.code : 'server';
       if (code !== 'expired') setError(problemText(code));
-      if (['version_conflict', 'offboarding', 'not_offboarding'].includes(code)) await reload().catch(() => undefined);
+      if (['version_conflict', 'offboarding', 'not_offboarding'].includes(code)) await (refresh ?? reload)().catch(() => undefined);
       return false;
     } finally { running.current = false; setBusy(null); }
   }
@@ -65,8 +65,8 @@ export function Switch({ label, detail, checked, disabled, onChange }: { label: 
   return <label className="switch"><input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
     <span className="track" aria-hidden="true" /><span><strong>{label}</strong><small>{detail}</small></span></label>;
 }
-export function Confirm({ title, action, danger, children, onClose, work, ready = true }: { title: string; action: string; danger?: boolean; children: ReactNode; onClose: () => void; work: () => Promise<void>; ready?: boolean }) {
-  const { busy, error, run } = useAction();
+export function Confirm({ title, action, danger, children, onClose, work, ready = true, refresh }: { title: string; action: string; danger?: boolean; children: ReactNode; onClose: () => void; work: () => Promise<void>; ready?: boolean; refresh?: () => Promise<void> }) {
+  const { busy, error, run } = useAction(refresh);
   async function submit(event: FormEvent) { event.preventDefault(); if (ready && await run('go', work)) onClose(); }
   return <Dialog title={title} onClose={onClose}><form onSubmit={submit}>{children}{error && <Notice tone="bad">{error}</Notice>}
     <footer><button type="button" className="quiet" onClick={onClose}>Cancel</button>

@@ -275,15 +275,19 @@ export function createControlApp(repo: ControlRepository, identity: StaffIdentit
     const clinics = await eachLimited(branches, 8, async (branch) => {
       const [saved, staff] = await Promise.all([repo.getEntitlements(branch.slug),
         everyPage((after) => repo.listStaff(branch.slug, after))]);
-      if (!saved) throw new Error('Missing entitlements');
-      const active = staff.filter((person) => person.active);
       const record = leaving.find((item) => item.slug === branch.slug);
+      if (!saved && !record) {
+        if (await repo.getClinic(branch.slug)) throw new Error('Missing entitlements');
+        return null; // Deleted between the two reads.
+      }
+      const active = staff.filter((person) => person.active);
       return { ...branch, customerName: customers.find((item) => item.id === branch.customerId)?.displayName ?? '',
-        modules: saved.modules, activePeople: active.length,
+        // A clinic that is being deleted right now loses this row before its own.
+        modules: saved?.modules ?? noModules(), activePeople: active.length,
         activeAdmins: active.filter((person) => person.role === 'clinic_admin').length,
         offboarding: record ? showOffboarding(record) : null };
     });
-    return { clinics, customers, deleted, waitDays: WAIT_DAYS };
+    return { clinics: clinics.filter((item) => item !== null), customers, deleted, waitDays: WAIT_DAYS };
   }
 
   return {

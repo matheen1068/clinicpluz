@@ -40,24 +40,26 @@ const LOGIN_TEXT: Record<Login['status'], string> = { invited: 'Invited, has not
 
 export function PersonDialog({ person, login: known, onClose, onDone }: { person: Person; login?: Login; onClose: () => void; onDone: () => Promise<void> }) {
   const { api, overview, say } = usePanel();
-  const { busy, error, run } = useAction();
+  const { busy, error, run } = useAction(onDone);
   const [name, setName] = useState(person.displayName); const [role, setRole] = useState(person.role);
   const [login, setLogin] = useState<Login | null>(known ?? null); const [email, setEmail] = useState<string | null>(null);
   const [asking, setAsking] = useState<'remove' | 'reset' | null>(null);
   const clinic = overview.clinics.find((item) => item.slug === person.clinicSlug);
   const locked = !!clinic?.offboarding;
-  useEffect(() => { if (!known) void api.logins(person.clinicSlug).then(({ logins }) => setLogin(logins[person.username] ?? null)).catch(() => undefined); }, [api, known, person]);
+  useEffect(() => { if (!known) void api.logins(person.clinicSlug).then(({ logins }) => setLogin(logins[person.username] ?? null)).catch(() => undefined); }, [api, known, person.clinicSlug, person.username]);
+  useEffect(() => { if (known) setLogin(known); }, [known]);
   const change = async (label: string, message: string, work: () => Promise<unknown>) => {
-    if (await run(label, async () => { await work(); })) { say(message); onClose(); await onDone(); }
+    // Refresh first: the next click on this person must already have the latest version.
+    if (await run(label, async () => { await work(); await onDone(); })) { say(message); onClose(); }
   };
   const dirty = name.trim() !== person.displayName || role !== person.role;
-  if (asking === 'remove') return <Confirm title={`Remove ${person.displayName}?`} action="Remove person" danger onClose={() => setAsking(null)}
-    work={async () => { await api.remove(person); say(`${person.displayName} removed`); onClose(); await onDone(); }}>
+  if (asking === 'remove') return <Confirm title={`Remove ${person.displayName}?`} action="Remove person" danger refresh={onDone} onClose={() => setAsking(null)}
+    work={async () => { await api.remove(person); await onDone(); say(`${person.displayName} removed`); onClose(); }}>
     <p>They lose access immediately and their login is deleted. This cannot be undone.</p>
     <p>Visits and bills they worked on stay in the clinic. The username <code>{person.username}</code> is never given to anyone else.</p>
     <p>If they may come back, turn their access off instead.</p></Confirm>;
   if (asking === 'reset') return <Confirm title={`Reset the password of ${person.displayName}?`} action="Reset password" onClose={() => setAsking(null)}
-    work={async () => { const { sent } = await api.resetPassword(person); say(sent ? `New temporary password sent to ${login?.email ?? person.displayName}` : 'Password reset, but the email was not sent. Use "Send invite again".'); onClose(); await onDone(); }}>
+    work={async () => { const { sent } = await api.resetPassword(person); await onDone(); say(sent ? `New temporary password sent to ${login?.email ?? person.displayName}` : 'Password reset, but the email was not sent. Use "Send invite again".'); onClose(); }}>
     <p>Their current password stops working. A temporary one goes to <strong>{login?.email ?? 'their email'}</strong>, and they choose a new one when they sign in.</p></Confirm>;
   return <Dialog title={person.displayName} onClose={onClose}>
     <dl className="facts"><div><dt>Clinic</dt><dd><a href={`#/clinics/${person.clinicSlug}`} onClick={onClose}>{clinic?.displayName ?? person.clinicSlug}</a></dd></div>
@@ -92,10 +94,11 @@ export function PersonState({ person, login }: { person: Person; login?: Login }
 }
 
 export default function People() {
-  const { api, overview } = usePanel();
+  const { api, overview, reload } = usePanel();
   const [people, setPeople] = useState<Person[] | null>(null); const [failed, setFailed] = useState(false);
   const [search, setSearch] = useState(''); const [role, setRole] = useState(''); const [access, setAccess] = useState('on');
-  const [selected, setSelected] = useState<Person | null>(null);
+  const [chosen, setSelected] = useState<Person | null>(null);
+  const selected = chosen && ((people ?? []).find((item) => item.clinicSlug === chosen.clinicSlug && item.username === chosen.username) ?? chosen);
   const load = async () => { setFailed(false); try { setPeople(await api.people()); } catch { setFailed(true); } };
   useEffect(() => { void load(); }, []);
   const clinicName = (slug: string) => overview.clinics.find((item) => item.slug === slug)?.displayName ?? slug;
@@ -114,6 +117,6 @@ export default function People() {
           <table><thead><tr><th>Name</th><th>Role</th><th>Clinic</th><th className="wide">Username</th></tr></thead><tbody>{shown.map((person) =>
             <tr key={`${person.clinicSlug}/${person.username}`}><td><button type="button" className="row-link" onClick={() => setSelected(person)}>{person.displayName}</button></td>
               <td>{roleName(person.role)}</td><td><button type="button" className="link plain" onClick={() => go(`/clinics/${person.clinicSlug}`)}>{clinicName(person.clinicSlug)}</button></td><td className="wide"><code>{person.username}</code></td></tr>)}</tbody></table></>}
-    {selected && <PersonDialog person={selected} onClose={() => setSelected(null)} onDone={load} />}
+    {selected && <PersonDialog person={selected} onClose={() => setSelected(null)} onDone={async () => { await Promise.all([load(), reload()]); }} />}
   </main>;
 }
