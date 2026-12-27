@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { addClinicDoctor, DETAIL_FIELDS, DETAIL_LIMITS, detailsProblem, DoctorsApiError, listClinicDoctors, saveDoctorDetails, type ClinicDoctor, type DoctorDetails } from './doctorsApi';
 import { DoctorCredentials } from './PrintSheet';
+import ClinicHoursForm from './ClinicHoursForm';
 
 const LABELS: Record<keyof DoctorDetails, { label: string; hint: string }> = {
   qualifications: { label: 'Degrees', hint: 'e.g. MBBS, MD (General Medicine)' },
@@ -19,13 +20,15 @@ export default function Doctors({ clinicSlug, csrfToken, onSessionLost, onDirtyC
   const [drafts, setDrafts] = useState<Record<string, DoctorDetails>>({});
   const [username, setUsername] = useState('');
   const [pending, setPending] = useState(false);
+  const [hoursDirty, setHoursDirty] = useState(false);
+  const [hoursPending, setHoursPending] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const changed = (doctor: ClinicDoctor) => !!drafts[doctor.id] && DETAIL_FIELDS.some((field) => drafts[doctor.id][field].trim() !== doctor[field]);
   const dirty = doctors.some(changed);
 
-  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
-  useEffect(() => { onPendingChange(pending); }, [pending, onPendingChange]);
+  useEffect(() => { onDirtyChange(dirty || hoursDirty); }, [dirty, hoursDirty, onDirtyChange]);
+  useEffect(() => { onPendingChange(pending || hoursPending); }, [pending, hoursPending, onPendingChange]);
   useEffect(() => () => { onDirtyChange(false); onPendingChange(false); }, [onDirtyChange, onPendingChange]);
   useEffect(() => {
     const controller = new AbortController();
@@ -72,8 +75,9 @@ export default function Doctors({ clinicSlug, csrfToken, onSessionLost, onDirtyC
   }
 
   return <section className="doctors workflow" aria-labelledby="doctors-title">
-    <div className="workflow-intro"><div><span className="eyebrow">CLINIC ADMIN</span><h3 id="doctors-title">Doctors</h3><p>These details print on every prescription and patient copy.</p></div>
-      <button type="button" className="workflow-link" disabled={pending || loading} onClick={() => { if (!dirty || window.confirm('Discard unsaved doctor details?')) { setSuccess(''); setReload((value) => value + 1); } }}>Refresh</button></div>
+    <div className="workflow-intro"><div><span className="eyebrow">CLINIC ADMIN</span><h3 id="doctors-title">Doctors & hours</h3><p>Doctor details print on every prescription. Clinic hours decide which times reception can book.</p></div>
+      <button type="button" className="workflow-link" disabled={pending || loading} onClick={() => { if (!dirty || window.confirm('Discard unsaved doctor details?')) { setSuccess(''); setReload((value) => value + 1); } }}>Refresh doctors</button></div>
+    <ClinicHoursForm clinicSlug={clinicSlug} csrfToken={csrfToken} onSessionLost={onSessionLost} onDirtyChange={setHoursDirty} onPendingChange={setHoursPending} />
     {error && <p className="workflow-error" role="alert">{error}</p>}
     {success && <p className="workflow-success" role="status">{success}</p>}
     {loading ? <p className="workflow-muted" role="status">Loading doctors…</p> : doctors.length === 0 && !error ? <p className="workflow-empty">No doctors yet. Add the first one below.</p>

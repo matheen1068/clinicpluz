@@ -11,6 +11,7 @@ import { AllergyEditor } from './AllergyEditor';
 import { MedicineEntry } from './MedicineEntry';
 import PatientHistory from './PatientHistory';
 import DoctorSchedule from './DoctorSchedule';
+import { getClinicHours, type ClinicHours } from './clinicHours';
 import ConsultationFee from './ConsultationFee';
 import PrescriptionPrint from './PrescriptionPrint';
 import { printDocument } from './PrintSheet';
@@ -81,6 +82,13 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
   const [queueLoading, setQueueLoading] = useState(true);
   const [queueError, setQueueError] = useState('');
   const [queueReload, setQueueReload] = useState(0);
+  const [hours, setHours] = useState<ClinicHours | null>(null);
+  useEffect(() => {
+    if (!doctorRole) return;
+    const controller = new AbortController();
+    void getClinicHours(clinicSlug, controller.signal).then((value) => { if (!controller.signal.aborted) setHours(value); }).catch(() => undefined);
+    return () => controller.abort();
+  }, [clinicSlug, doctorRole, queueReload]);
   const [selected, setSelected] = useState<ConsultationQueueItem | null>(null);
   const [encounter, setEncounter] = useState<Encounter | null>(null);
   const [readLoading, setReadLoading] = useState(false);
@@ -379,7 +387,7 @@ function ConsultationDesk({ clinicSlug, csrfToken, role, onSessionLost, onDirtyC
         <div className="workflow-card-head"><div><span className="workflow-step">01</span><h4 id="consultation-queue-heading">{doctorRole ? 'My daily schedule' : 'Clinic visits'}</h4></div><p>Choose a recorded appointment to open its encounter.</p></div>
         <div className="consultation-queue-controls"><label>Clinic date<input type="date" value={date} onChange={(event) => chooseDate(event.target.value)} /></label><button type="button" className="workflow-link" disabled={queueLoading} onClick={() => setQueueReload((value) => value + 1)}>Refresh list</button></div>
         {visitError && <p className="workflow-error" role="alert">{visitError}</p>}
-        {queueLoading ? <p className="workflow-muted" role="status">Loading visits…</p> : queueError ? <p className="workflow-error" role="alert">{queueError}</p> : doctorRole ? <DoctorSchedule visits={queue} selected={selected} onSelect={choose} /> : queue.length === 0 ? <p className="workflow-empty" role="status">No visits found for this date.</p> : <div className="consultation-visit-list">{queue.map((item) => <button type="button" key={item.appointmentId} className={`consultation-visit${selected?.appointmentId === item.appointmentId ? ' is-selected' : ''}`} onClick={() => choose(item)} aria-pressed={selected?.appointmentId === item.appointmentId}><span className="consultation-visit-top"><strong>{item.patientName}</strong><span>{item.encounterStatus === 'finalized' ? 'Finalized' : 'Not started / draft'}</span></span><span>{item.doctorName}</span><span>{clinicTime(item.startAt)} · {item.appointmentStatus.replaceAll('_', ' ')}</span></button>)}</div>}
+        {queueLoading ? <p className="workflow-muted" role="status">Loading visits…</p> : queueError ? <p className="workflow-error" role="alert">{queueError}</p> : doctorRole ? <DoctorSchedule date={date} hours={hours} visits={queue} selected={selected} onSelect={choose} /> : queue.length === 0 ? <p className="workflow-empty" role="status">No visits found for this date.</p> : <div className="consultation-visit-list">{queue.map((item) => <button type="button" key={item.appointmentId} className={`consultation-visit${selected?.appointmentId === item.appointmentId ? ' is-selected' : ''}`} onClick={() => choose(item)} aria-pressed={selected?.appointmentId === item.appointmentId}><span className="consultation-visit-top"><strong>{item.patientName}</strong><span>{item.encounterStatus === 'finalized' ? 'Finalized' : 'Not started / draft'}</span></span><span>{item.doctorName}</span><span>{clinicTime(item.startAt)} · {item.appointmentStatus.replaceAll('_', ' ')}</span></button>)}</div>}
       </section>}
 
       {(!doctorRole || doctorSection !== 'schedule') && <div className="consultation-main">

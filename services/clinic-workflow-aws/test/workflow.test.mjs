@@ -145,6 +145,10 @@ function setup(options = {}) {
       return true;
     },
     async getSchedule(slug) { return schedules.get(slug) ?? null; },
+    async saveSchedule(slug, schedule, expectedRevision, actorSub, at) {
+      if ((schedules.get(slug)?.revision ?? 0) !== expectedRevision) return false;
+      schedules.set(slug, schedule); audit.push({ action: 'clinic.hours_updated', slug, actorSub, at }); return true;
+    },
     async listDoctors(slug) { return doctors.get(slug) ?? []; },
     async listMedicines(slug) { return medicines.get(slug) ?? []; },
     async getDoctor(slug, id) { return (doctors.get(slug) ?? []).find((doctor) => doctor.id === id) ?? null; },
@@ -1375,4 +1379,32 @@ test('clinic admin adds a doctor from a doctor sign-in and sets printed credenti
   // If the roster entry is handed to someone else, their degree must never appear under the original doctor's name.
   world.doctors.get('goodwell')[0].staffSub = 'doctor-sub-2';
   assert.deepEqual((await handoff()).body.printablePrescription.doctor, { id: 'd1', displayName: 'Dr One' });
+});
+
+test('clinic admin sets hours for a new clinic; booking follows sessions and weekly holidays', async () => {
+  const world = setup();
+  const admin = { cookies: [`__Host-cpz_session=${ADMIN_COOKIE}`] };
+  const url = `${ROOT}/goodwell/hours`;
+  const legacy = await world.call('GET', url, undefined, doctorSession);
+  assert.deepEqual(legacy.body.hours, { sessions: [{ openMinute: 570, closeMinute: 1110 }], closedWeekdays: [], revision: 0 });
+  assert.equal((await world.call('GET', url, undefined, pharmacistSession)).status, 403);
+  world.schedules.delete('goodwell');
+  assert.equal((await world.call('GET', url)).body.hours, null);
+  const hours = { expectedRevision: 0, sessions: [{ openMinute: 600, closeMinute: 780 }, { openMinute: 1020, closeMinute: 1260 }], closedWeekdays: [0] };
+  for (const who of [{}, doctorSession, nurseSession]) assert.equal((await world.call('POST', url, hours, who)).status, 403);
+  for (const bad of [{ sessions: [] }, { sessions: [{ openMinute: 600, closeMinute: 600 }] }, { sessions: [{ openMinute: 615, closeMinute: 780 }] },
+    { sessions: [{ openMinute: 600, closeMinute: 780 }, { openMinute: 750, closeMinute: 900 }] }, { sessions: [{ openMinute: 600, closeMinute: 1470 }] },
+    { closedWeekdays: [0, 0] }, { closedWeekdays: [7] }, { closedWeekdays: [0, 1, 2, 3, 4, 5, 6] }, { extra: 1 }]) {
+    assert.equal((await world.call('POST', url, { ...hours, ...bad }, admin)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await world.call('POST', url, hours, admin)).body.hours.revision, 1);
+  assert.equal((await world.call('POST', url, hours, admin)).status, 409);
+  const patientId = (await world.call('POST', `${ROOT}/goodwell/patients`, patient)).body.patient.id;
+  const book = async (startAt) => (await world.call('POST', `${ROOT}/goodwell/appointments`, { patientId, doctorId: 'd1', startAt, source: 'phone' })).status;
+  assert.equal(await book('2026-10-12T10:00:00+05:30'), 201); // Monday morning
+  assert.equal(await book('2026-10-12T12:30:00+05:30'), 201); // last morning slot
+  assert.equal(await book('2026-10-12T13:00:00+05:30'), 400); // lunch break
+  assert.equal(await book('2026-10-12T20:30:00+05:30'), 201); // last evening slot
+  assert.equal(await book('2026-10-12T21:00:00+05:30'), 400);
+  assert.equal(await book('2026-10-11T10:00:00+05:30'), 400); // Sunday holiday
 });

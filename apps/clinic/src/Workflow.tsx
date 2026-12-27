@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ClinicRole } from './api';
 import { addConsultationCharge, BillingApiError, checkInAppointment, listBillingEpisodes, type Episode } from './billingApi';
 import { formatPaise, rupeesToPaise } from './billingMoney';
+import { ClinicHoursError, closedOn, getClinicHours, hoursLabel, slotLabel, slotsFor, type ClinicHours } from './clinicHours';
 import { parseAllergyInput } from './allergyCheck';
 import {
-  createAppointment, getAppointments, getDoctors, pilotDateToday, pilotSlotHasEnded, pilotSlotToIso,
+  createAppointment, getAppointments, getDoctors, pilotDateToday, slotHasEnded, slotToIso,
   registerPatient, searchPatients, WorkflowApiError,
   type Appointment, type BookingSource, type Doctor, type Patient, type PatientSex,
 } from './workflowApi';
@@ -20,10 +21,6 @@ interface Props {
 
 const CAN_BOOK = new Set<ClinicRole>(['clinic_admin', 'receptionist', 'nurse']);
 const CAN_READ = CAN_BOOK;
-const PILOT_SLOTS = Array.from({ length: 18 }, (_, index) => {
-  const minutes = 9 * 60 + 30 + index * 30;
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-});
 const SEX_LABELS: Record<PatientSex, string> = { female: 'Female', male: 'Male', other: 'Other', undisclosed: 'Prefer not to say' };
 
 function timeLabel(startAt: string): string {
@@ -91,10 +88,19 @@ function WorkflowDesk({ clinicSlug, csrfToken, role, onSessionLost, onPendingCha
   const [feeError, setFeeError] = useState('');
   const [feeSuccess, setFeeSuccess] = useState('');
 
-  const slotOptions = useMemo(() => PILOT_SLOTS.map((slot) => {
-    const startAt = pilotSlotToIso(date, slot);
-    return { slot, ended: Boolean(startAt && pilotSlotHasEnded(startAt, nowMs)) };
-  }), [date, nowMs]);
+  const [hours, setHours] = useState<ClinicHours | null>(null);
+  const [hoursState, setHoursState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  useEffect(() => {
+    const controller = new AbortController();
+    setHoursState('loading');
+    void getClinicHours(clinicSlug, controller.signal).then((value) => { if (!controller.signal.aborted) { setHours(value); setHoursState('ready'); } })
+      .catch((error: unknown) => { if (controller.signal.aborted) return; if (error instanceof ClinicHoursError && error.status === 401) onSessionLost(); else setHoursState('failed'); });
+    return () => controller.abort();
+  }, [clinicSlug, doctorReload]);
+  const slotOptions = useMemo(() => slotsFor(hours, date).map((slot) => {
+    const startAt = slotToIso(date, slot);
+    return { slot, ended: Boolean(startAt && slotHasEnded(startAt, nowMs)) };
+  }), [hours, date, nowMs]);
   const selectedSlotEnded = slotOptions.some((option) => option.slot === time && option.ended);
   const allSlotsEnded = slotOptions.every((option) => option.ended);
 
@@ -253,9 +259,9 @@ function WorkflowDesk({ clinicSlug, csrfToken, role, onSessionLost, onPendingCha
     event.preventDefault();
     setBookingSuccess('');
     if (!canBook || !selectedPatient || !source || booking || queueLoading || queueError || doctorsLoading || doctorsError) return;
-    const startAt = pilotSlotToIso(date, time);
-    if (!startAt) { setBookingError('Choose a valid 30-minute slot in the provisional clinic schedule.'); return; }
-    if (pilotSlotHasEnded(startAt)) {
+    const startAt = slotToIso(date, time);
+    if (!startAt) { setBookingError('Choose a time inside the clinic hours.'); return; }
+    if (slotHasEnded(startAt)) {
       setBookingError('This slot has already ended. Choose a future date and time.');
       return;
     }
@@ -271,7 +277,7 @@ function WorkflowDesk({ clinicSlug, csrfToken, role, onSessionLost, onPendingCha
       setQueueReload((value) => value + 1);
     } catch (error) {
       if (!handleAccessError(error)) {
-        if (error instanceof WorkflowApiError && error.status === 400 && pilotSlotHasEnded(startAt)) {
+        if (error instanceof WorkflowApiError && error.status === 400 && slotHasEnded(startAt)) {
           setBookingError('This slot has already ended. Choose a future date and time.');
         } else if (error instanceof WorkflowApiError && error.status === 409) {
           setBookingError('This doctor’s slot was just taken. Choose another 30-minute slot.');
@@ -319,7 +325,9 @@ function WorkflowDesk({ clinicSlug, csrfToken, role, onSessionLost, onPendingCha
   return (
     <div className="workflow">
       <div className="workflow-intro"><div><span className="eyebrow">DAILY CLINIC FLOW</span><h3>Patients and appointments</h3><p>Register or find a patient, then coordinate a 30-minute visit with a doctor.</p></div><span className="workflow-pilot">Synthetic pilot only</span></div>
-      <p className="workflow-notice">Provisional pilot hours: 09:30–18:30, Asia/Kolkata. Last start 18:00. This schedule will become clinic-configurable; do not use real patient data yet.</p>
+      {hoursState === 'failed' ? <p className="workflow-error" role="alert">Clinic hours could not be loaded, so visits cannot be booked. <button type="button" className="workflow-link" onClick={() => setDoctorReload((value) => value + 1)}>Try again</button></p>
+        : hoursState === 'ready' && !hours ? <p className="workflow-error" role="alert">Clinic hours are not set yet, so visits cannot be booked. {role === 'clinic_admin' ? 'Set them in Doctors & hours.' : 'Ask your clinic admin to set them in Doctors & hours.'}</p>
+          : <p className="workflow-notice">{hours ? `Clinic hours: ${hoursLabel(hours)}.` : 'Loading clinic hours…'} Do not use real patient data yet.</p>}
 
       <div className="workflow-grid">
         <section className="workflow-card" aria-labelledby="patient-heading">
@@ -346,13 +354,13 @@ function WorkflowDesk({ clinicSlug, csrfToken, role, onSessionLost, onPendingCha
 
         <section className="workflow-card" aria-labelledby="booking-heading">
           <div className="workflow-card-head"><div><span className="workflow-step">02</span><h4 id="booking-heading">{canBook ? 'Book a visit' : 'Doctor roster'}</h4></div><p>{canBook ? 'Choose a doctor and request a slot. The server confirms conflicts.' : 'View doctors and the date queue.'}</p></div>
-          {doctorsLoading ? <p className="workflow-muted" role="status">Loading doctors…</p> : doctorsError ? <div role="alert"><p className="workflow-error">{doctorsError}</p><button className="workflow-link" type="button" onClick={() => setDoctorReload((value) => value + 1)}>Retry doctor list</button></div> : doctors.length === 0 ? <p className="workflow-empty">No doctors are configured for this clinic.</p> : canBook ? <form className="workflow-form workflow-book" onSubmit={handleBooking} aria-busy={booking}>
+          {doctorsLoading ? <p className="workflow-muted" role="status">Loading doctors…</p> : doctorsError ? <div role="alert"><p className="workflow-error">{doctorsError}</p><button className="workflow-link" type="button" onClick={() => setDoctorReload((value) => value + 1)}>Retry doctor list</button></div> : doctors.length === 0 ? <p className="workflow-empty">{role === 'clinic_admin' ? 'No doctors yet. Add one in Doctors & hours.' : 'No doctors yet. Ask your clinic admin to add one.'}</p> : canBook ? <form className="workflow-form workflow-book" onSubmit={handleBooking} aria-busy={booking}>
             {selectedPatient && <div className="workflow-book-patient"><strong>Booking for {selectedPatient.fullName}</strong><span className="patient-id">Patient ID: <code>{selectedPatient.id}</code></span></div>}
             <label>Doctor<select value={selectedDoctorId} onChange={(event) => { setSelectedDoctorId(event.target.value); setBookingError(''); setBookingSuccess(''); }} required disabled={booking}><option value="">Choose a doctor</option>{doctors.map((doctor) => <option value={doctor.id} key={doctor.id}>{doctor.displayName}</option>)}</select></label>
             <label>Visit date<input type="date" value={date} onChange={(event) => { setDate(event.target.value); setTime(''); setBookingError(''); setBookingSuccess(''); }} required disabled={booking} /></label>
-            <label>30-minute start time<select value={time} onChange={(event) => { setTime(event.target.value); setBookingError(''); setBookingSuccess(''); }} required disabled={booking}><option value="">Choose a time</option>{slotOptions.map(({ slot, ended }) => <option value={slot} key={slot} disabled={ended}>{slot}{ended ? ' — ended' : ''}</option>)}</select></label>
+            <label>30-minute start time<select value={time} onChange={(event) => { setTime(event.target.value); setBookingError(''); setBookingSuccess(''); }} required disabled={booking}><option value="">Choose a time</option>{slotOptions.map(({ slot, ended }) => <option value={slot} key={slot} disabled={ended}>{slotLabel(slot)}{ended ? ' — ended' : ''}</option>)}</select></label>
             <fieldset className="workflow-source"><legend>How did the patient arrive?</legend><label><input type="radio" name="source" value="phone" checked={source === 'phone'} onChange={() => { setSource('phone'); setBookingError(''); setBookingSuccess(''); }} required disabled={booking} /> Phone booking</label><label><input type="radio" name="source" value="walk_in" checked={source === 'walk_in'} onChange={() => { setSource('walk_in'); setBookingError(''); setBookingSuccess(''); }} required disabled={booking} /> Walk-in check-in</label></fieldset>
-            <p className="workflow-hint">{allSlotsEnded ? 'All slots on this date have ended. Choose a future date.' : 'Ended slots are disabled. Remaining times are requests, not guaranteed availability; the clinic service prevents double-booking.'}</p>
+            <p className="workflow-hint">{hours && date && closedOn(hours, date) ? 'The clinic is closed on this day. Choose another date.' : !hours ? 'Times appear once the clinic hours are available.' : allSlotsEnded ? 'All slots on this date have ended. Choose a future date.' : 'Ended slots are disabled. Remaining times are requests, not guaranteed availability; the clinic service prevents double-booking.'}</p>
             {selectedSlotEnded && <p className="workflow-error" role="alert">The selected slot has ended. Choose a later time.</p>}
             {bookingError && <p className="workflow-error" role="alert">{bookingError}</p>}
             {bookingSuccess && <p className="workflow-success" role="status">{bookingSuccess}</p>}

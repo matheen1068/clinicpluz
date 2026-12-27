@@ -180,9 +180,9 @@ export function pilotDateToday(now = new Date()): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
-/** Provisional synthetic-pilot schedule. Replace with server-provided clinic settings before real use. */
-export function pilotSlotToIso(date: string, time: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^(?:09:30|1[0-7]:(?:00|30)|18:00)$/.test(time)) return null;
+/** A half-hour clinic start time as an instant. Which times are open comes from the clinic hours. */
+export function slotToIso(date: string, time: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(time)) return null;
   const local = new Date(`${date}T${time}:00+05:30`);
   if (!Number.isFinite(local.getTime())) return null;
   const back = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(local);
@@ -190,6 +190,6 @@ export function pilotSlotToIso(date: string, time: string): string | null {
   return `${get('year')}-${get('month')}-${get('day')}` === date && `${get('hour')}:${get('minute')}` === time ? local.toISOString() : null;
 }
 
-export function pilotSlotHasEnded(startAt: string, nowMs = Date.now()): boolean {
+export function slotHasEnded(startAt: string, nowMs = Date.now()): boolean {
   return Date.parse(startAt) + 30 * 60_000 <= nowMs;
 }

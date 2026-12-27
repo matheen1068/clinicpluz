@@ -1,7 +1,7 @@
 import type { FollowUp, Medication, PrintablePrescription } from './consultationApi';
 import { medicationTimingText } from './medicationDirections';
 import { formatDay } from './FollowUpPlan';
-import { Blank, PrintSheet, printDate, printTime } from './PrintSheet';
+import { PrintSheet, printDate, printTime } from './PrintSheet';
 
 export function whenToTake(medicine: Medication): string {
   return medicationTimingText(medicine).replace(/^Custom frequency: /, '');
@@ -29,7 +29,6 @@ export default function PrescriptionPrint({ prescription }: { prescription: Prin
     <div className="sheet-meta">
       <p><strong>Patient</strong><span>{patient.fullName}</span></p>
       <p><strong>Age / Sex</strong><span>{patient.ageYears} years / {patient.sex}</span></p>
-      <Blank label="Address" wide />
     </div>
     <PrescribedMedicines medications={prescription.medications} />
     {followUp && <NextVisit followUp={followUp} />}

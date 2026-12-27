@@ -260,8 +260,31 @@ export class DynamoWorkflowStore implements WorkflowStore {
   }
   async getSchedule(slug: string): Promise<Schedule | null> {
     const item = await this.get(`CLINIC#${slug}#CONFIG`, 'SCHEDULE');
-    return item ? { timezone: string(item, 'timezone'), openMinute: integer(item, 'openMinute'),
-      closeMinute: integer(item, 'closeMinute'), slotMinutes: integer(item, 'slotMinutes') } : null;
+    if (!item) return null;
+    const sessions = item.sessions?.L?.map((row) => {
+      if (!row.M) throw new Error('Invalid clinic hours');
+      return { openMinute: integer(row.M, 'openMinute'), closeMinute: integer(row.M, 'closeMinute') };
+    });
+    const closedWeekdays = item.closedWeekdays?.L?.map((day) => {
+      const value = Number(day.N);
+      if (!Number.isInteger(value) || value < 0 || value > 6) throw new Error('Invalid clinic hours');
+      return value;
+    });
+    return { timezone: string(item, 'timezone'), openMinute: integer(item, 'openMinute'),
+      closeMinute: integer(item, 'closeMinute'), slotMinutes: integer(item, 'slotMinutes'),
+      ...(sessions ? { sessions } : {}), ...(closedWeekdays ? { closedWeekdays } : {}),
+      ...(item.revision === undefined ? {} : { revision: integer(item, 'revision') }) };
+  }
+  async saveSchedule(slug: string, value: Schedule, expectedRevision: number, actorSub: string, at: string): Promise<boolean> {
+    return this.writeWithAudit(slug, { Put: { TableName: this.table, Item: {
+      pk: s(`CLINIC#${slug}#CONFIG`), sk: s('SCHEDULE'), timezone: s(value.timezone), slotMinutes: n(value.slotMinutes),
+      openMinute: n(value.openMinute), closeMinute: n(value.closeMinute), revision: n(expectedRevision + 1), updatedAt: s(at),
+      sessions: { L: (value.sessions ?? []).map((row) => ({ M: { openMinute: n(row.openMinute), closeMinute: n(row.closeMinute) } })) },
+      closedWeekdays: { L: (value.closedWeekdays ?? []).map(n) },
+    }, ConditionExpression: expectedRevision === 0 ? 'attribute_not_exists(#revision)' : '#revision = :expected',
+      ExpressionAttributeNames: { '#revision': 'revision' },
+      ...(expectedRevision === 0 ? {} : { ExpressionAttributeValues: { ':expected': n(expectedRevision) } }),
+    } }, 'clinic.hours_updated', actorSub, at, 'SCHEDULE');
   }
   async listDoctors(slug: string): Promise<Doctor[]> {
     const rows = await this.query(`CLINIC#${slug}#DOCTORS`, 'DOCTOR#', 100);

@@ -3,7 +3,7 @@ import BillingReceiptPrint from './BillingReceiptPrint';
 import type { Encounter, PrintablePrescription } from './consultationApi';
 import { VITAL_FIELDS } from './consultationForm';
 import { NextVisit, PrescribedMedicines } from './PrescriptionPrint';
-import { Blank, PrintSheet, printDate, printTime, type Letterhead } from './PrintSheet';
+import { PrintSheet, printDate, printTime, type Letterhead } from './PrintSheet';
 
 export interface PatientCopy {
   receiptId: string;
@@ -26,7 +26,6 @@ export default function PatientCopyPrint({ copy, receipt, letterhead }: { copy: 
         <p><strong>Patient</strong><span>{patient.fullName}</span></p>
         <p><strong>Age / Sex</strong><span>{patient.ageYears} years / {patient.sex}</span></p>
         <p className="is-wide"><strong>Allergies</strong><span>{!patient.allergies ? 'Not recorded' : patient.allergies.length ? patient.allergies.join(', ') : 'None known'}</span></p>
-        <Blank label="Address" wide />
       </div>
       <div className="sheet-vitals"><h3>Vitals{vitals && <small> measured {printTime(vitals.observedAt)}</small>}</h3>
         {measured.length === 0 ? <p>Not recorded for this visit.</p> : <dl>{measured.map(({ key, label, unit }) => <div key={key}><dt>{key === 'systolicBpMmHg' ? 'Blood pressure' : label}</dt>

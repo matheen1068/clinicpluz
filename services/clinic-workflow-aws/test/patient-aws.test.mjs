@@ -162,3 +162,19 @@ test('doctor rows are created once and details are revision-guarded', async () =
   assert.match(sent[1].TransactItems[0].Update.ConditionExpression, /attribute_not_exists\(detailsRevision\)/);
   assert.deepEqual(sent[2].TransactItems[0].Update.ExpressionAttributeValues[':expected'], { N: '4' });
 });
+
+test('clinic hours round-trip through storage and never overwrite a newer save', async () => {
+  let row; let last;
+  const store = new DynamoWorkflowStore({ async send(command) {
+    if (command.input.TransactItems) { last = command.input.TransactItems[0].Put; row = last.Item; return {}; }
+    return { Item: row };
+  } }, 'clinical-staging');
+  const value = { timezone: 'Asia/Kolkata', slotMinutes: 30, openMinute: 600, closeMinute: 1260, revision: 1,
+    sessions: [{ openMinute: 600, closeMinute: 780 }, { openMinute: 1020, closeMinute: 1260 }], closedWeekdays: [0] };
+  assert.equal(await store.getSchedule('new-clinic'), null);
+  await store.saveSchedule('new-clinic', value, 0, 'admin', '2026-12-28T00:00:00.000Z');
+  assert.equal(last.ConditionExpression, 'attribute_not_exists(#revision)');
+  assert.deepEqual(await store.getSchedule('new-clinic'), value);
+  await store.saveSchedule('new-clinic', value, 3, 'admin', '2026-12-28T00:00:00.000Z');
+  assert.deepEqual(last.ExpressionAttributeValues, { ':expected': { N: '3' } });
+});
