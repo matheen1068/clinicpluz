@@ -1,0 +1,22 @@
+# Used by both pipeline steps. MODE=check tests and plans; MODE=deploy applies.
+version: 0.2
+env:
+  variables:
+    PIPELINE: "1"
+    # The tests import TypeScript directly.
+    NODE_OPTIONS: "--experimental-strip-types --no-warnings"
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - command -v sam >/dev/null || pip install --quiet aws-sam-cli
+      - sam --version && node --version
+  build:
+    commands:
+      - |
+        case "$MODE" in
+          check) bash scripts/deploy-staging.sh --check && bash control-panel/deploy.sh --check ;;
+          deploy) bash scripts/deploy-staging.sh && bash control-panel/deploy.sh ;;
+          *) echo "Unknown MODE"; exit 1 ;;
+        esac

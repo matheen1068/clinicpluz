@@ -29,6 +29,7 @@ type ClinicModule = 'dashboard' | 'reception' | 'vitals' | 'consultation' | 'pre
 type View =
   | { kind: 'checking' }
   | { kind: 'invalid-host' }
+  | { kind: 'closed' }
   | { kind: 'unavailable'; previewAllowed: boolean }
   | { kind: 'sign-in'; bootstrap: ClinicBootstrap }
   | { kind: 'signed-in'; bootstrap: ClinicBootstrap; session: StaffSession };
@@ -284,18 +285,19 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
   );
 }
 
-function StatusCard({ kind, onRetry }: { kind: 'checking' | 'invalid-host' | 'unavailable'; onRetry: () => void }) {
+function StatusCard({ kind, onRetry }: { kind: 'checking' | 'invalid-host' | 'closed' | 'unavailable'; onRetry: () => void }) {
   const content = {
     checking: { title: 'Checking your clinic', body: 'We’re securely connecting to your clinic workspace.' },
     'invalid-host': { title: 'Clinic link needed', body: 'Open the sign-in link provided by your clinic administrator.' },
+    closed: { title: 'This clinic is not open', body: 'It is closed right now, or the link is not right. Please ask your clinic admin.' },
     unavailable: { title: 'Clinic sign-in is unavailable', body: 'We couldn’t verify this clinic right now. Please check the link or try again shortly.' },
   }[kind];
   return (
-    <div className="status-card" role={kind === 'unavailable' ? 'alert' : 'status'}>
+    <div className="status-card" role={kind === 'unavailable' || kind === 'closed' ? 'alert' : 'status'}>
       <span className={`status-symbol${kind === 'checking' ? ' status-symbol--loading' : ''}`} aria-hidden="true">{kind === 'checking' ? '↻' : '!'}</span>
       <h2>{content.title}</h2>
       <p>{content.body}</p>
-      {kind === 'unavailable' && <button className="secondary-button" onClick={onRetry} type="button">Try again <ArrowIcon /></button>}
+      {(kind === 'unavailable' || kind === 'closed') && <button className="secondary-button" onClick={onRetry} type="button">Try again <ArrowIcon /></button>}
     </div>
   );
 }
@@ -408,7 +410,8 @@ export default function App() {
         if (session && session.clinicSlug !== selectedSlug) throw new ApiError(null, 'Clinic mismatch');
         if (active) setView(session ? { kind: 'signed-in', bootstrap, session } : { kind: 'sign-in', bootstrap });
       } catch (error) {
-        if (active) setView({ kind: 'unavailable', previewAllowed: !bootstrapVerified && error instanceof ApiError && error.status === null });
+        if (active && !bootstrapVerified && error instanceof ApiError && error.status === 404) setView({ kind: 'closed' });
+        else if (active) setView({ kind: 'unavailable', previewAllowed: !bootstrapVerified && error instanceof ApiError && error.status === null });
       }
     }
     void initialize(slug);
@@ -425,7 +428,7 @@ export default function App() {
           {view.kind === 'sign-in' && <SignInForm bootstrap={view.bootstrap} onSuccess={(bootstrap, session) => setView({ kind: 'signed-in', bootstrap, session })} />}
           {view.kind === 'signed-in' && <SignedInShell bootstrap={view.bootstrap} session={view.session} onSignedOut={() => setReloadKey((count) => count + 1)} onUnverified={() => setView({ kind: 'unavailable', previewAllowed: false })} />}
           {view.kind === 'unavailable' && view.previewAllowed && showDesignPreview && clinicSlug && <SignInForm preview bootstrap={{ clinic: { slug: clinicSlug, displayName: `${clinicSlug[0].toUpperCase()}${clinicSlug.slice(1)} Clinic` }, csrfToken: '' }} onSuccess={(bootstrap, session) => setView({ kind: 'signed-in', bootstrap, session })} />}
-          {(view.kind === 'checking' || view.kind === 'invalid-host' || (view.kind === 'unavailable' && (!view.previewAllowed || !showDesignPreview))) && <StatusCard kind={view.kind} onRetry={() => setReloadKey((count) => count + 1)} />}
+          {(view.kind === 'checking' || view.kind === 'invalid-host' || view.kind === 'closed' || (view.kind === 'unavailable' && (!view.previewAllowed || !showDesignPreview))) && <StatusCard kind={view.kind} onRetry={() => setReloadKey((count) => count + 1)} />}
         </div>
         <div className="panel-footer"><span>ClinicPluz</span><span>For authorized clinic staff only</span></div>
       </section>

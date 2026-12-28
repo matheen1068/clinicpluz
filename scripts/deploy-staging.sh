@@ -17,10 +17,12 @@ STEP=start
 trap 'echo; echo "FAILED at: $STEP. Copy the lines above into the chat."' ERR
 stop() { trap - ERR; echo; echo "STOPPED, nothing applied: $1"; exit 1; }
 cf() { aws cloudformation "$@" --region "$REGION"; }
+# CodePipeline hands over the files without git history, only the commit id.
+version() { git -C "$ROOT" log --oneline -1 2>/dev/null || echo "${CODEBUILD_RESOLVED_SOURCE_VERSION:-unknown version}"; }
 step() { STEP=$1; echo; echo "== $1"; }
 
 step "Check AWS and tools"
-git -C "$ROOT" log --oneline -1
+version
 STATE=$(cf describe-stacks --stack-name $STACK --query "Stacks[0].StackStatus" --output text) || stop "stack $STACK not found in $REGION"
 case "$STATE" in *_COMPLETE) ;; *) stop "stack is busy or broken ($STATE)";; esac
 aws s3api head-bucket --bucket "$BUCKET" >/dev/null || stop "cannot reach bucket $BUCKET"
@@ -49,6 +51,11 @@ STATUS=$(show Status); REASON=$(show StatusReason)
 RISKY=$(show "Changes[?ResourceChange.Action=='Remove' || ResourceChange.Replacement=='True' || ResourceChange.Replacement=='Conditional'].ResourceChange.LogicalResourceId")
 show "Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]"
 [ -z "$RISKY" ] || stop "these would be removed or replaced: $RISKY"
+if [ -n "${PIPELINE:-}" ]; then
+  # The pipeline has no permission on tables, buckets, logins or secrets, so say so now instead of failing halfway.
+  PROTECTED=$(show "Changes[?contains(['AWS::DynamoDB::Table','AWS::S3::Bucket','AWS::S3::BucketPolicy','AWS::Cognito::UserPool','AWS::Cognito::UserPoolClient','AWS::Cognito::UserPoolDomain','AWS::Cognito::ManagedLoginBranding','AWS::SecretsManager::Secret'], ResourceChange.ResourceType)].ResourceChange.LogicalResourceId")
+  [ -z "$PROTECTED" ] || stop "this release changes data or login resources ($PROTECTED). Run this script from CloudShell instead."
+fi
 NOCHANGE=""
 if [ "$STATUS" != CREATE_COMPLETE ]; then
   echo "$REASON" | grep -qiE "didn't contain changes|no updates" || stop "$STATUS: $REASON"
@@ -71,4 +78,4 @@ cd "$ROOT/apps/clinic"
 aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable"
 aws s3 cp dist/index.html "s3://$BUCKET/index.html" --cache-control "no-cache"
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*" --query "Invalidation.Status" --output text
-echo; echo "ALL DONE: $(git -C "$ROOT" log --oneline -1)"
+echo; echo "ALL DONE: $(version)"

@@ -1,0 +1,278 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ClinicPluz staging pipeline. GitHub staging branch, check, manual approval, deploy.
+
+Parameters:
+  Repository:
+    Type: String
+    Default: matheen1068/clinicpluz
+  Branch:
+    Type: String
+    Default: staging
+  ClinicBucket:
+    Type: String
+    Default: clinicpluz-staging-web-01
+  ClinicDistributionId:
+    Type: String
+    Default: EP5S5732SHE3S
+  ControlBucket:
+    Type: String
+    Default: clinicpluz-staging-control-web-866149839329-ap-south-1
+  ControlDistributionId:
+    Type: String
+    Default: E1TLVH3510N3I5
+
+Resources:
+  # Created as "pending". Authorise it once in the console, then it stays connected.
+  GitHubConnection:
+    Type: AWS::CodeConnections::Connection
+    Properties:
+      ConnectionName: clinicpluz-github
+      ProviderType: GitHub
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules: [{ Id: expire, Status: Enabled, ExpirationInDays: 30 }]
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt ArtifactBucket.Arn, !Sub '${ArtifactBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+
+  CheckLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/codebuild/clinicpluz-staging-check, RetentionInDays: 30 }
+  DeployLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/codebuild/clinicpluz-staging-deploy, RetentionInDays: 90 }
+
+  # Everything a check needs: build, upload the package, make a change set and throw it away. It cannot apply anything.
+  PlanPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Build ClinicPluz staging and plan its change sets
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource: [!GetAtt CheckLogs.Arn, !GetAtt DeployLogs.Arn]
+          - Effect: Allow
+            Action: ['s3:GetObject', 's3:GetObjectVersion']
+            Resource: !Sub '${ArtifactBucket.Arn}/*'
+          - Effect: Allow
+            Action: ['cloudformation:DescribeStacks', 'cloudformation:DescribeStackResource', 'cloudformation:DescribeStackResources', 'cloudformation:DescribeStackEvents',
+              'cloudformation:GetTemplate', 'cloudformation:CreateChangeSet', 'cloudformation:DescribeChangeSet', 'cloudformation:DeleteChangeSet']
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/clinicpluz-staging-workflow/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/clinicpluz-staging-control-api/*
+              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/clinicpluz-staging-control-web/*
+          - Effect: Allow
+            Action: cloudformation:CreateChangeSet
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31
+          - Effect: Allow
+            Action: ['cloudformation:DescribeStacks', 'cloudformation:DescribeStackResources']
+            Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
+          - Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*
+              - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: [!Sub 'arn:${AWS::Partition}:s3:::${ClinicBucket}', !Sub 'arn:${AWS::Partition}:s3:::${ControlBucket}']
+
+  CheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      ManagedPolicyArns: [!Ref PlanPolicy]
+
+  # Used only after the approval. No permission on tables, buckets' settings, login pools or secrets, and none to read a patient record.
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      ManagedPolicyArns: [!Ref PlanPolicy]
+      Policies:
+        - PolicyName: apply
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudformation:ExecuteChangeSet
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/clinicpluz-staging-workflow/*
+                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/clinicpluz-staging-control-api/*
+              - Effect: Allow
+                Action: ['lambda:CreateFunction', 'lambda:DeleteFunction', 'lambda:Get*', 'lambda:List*', 'lambda:UpdateFunctionCode', 'lambda:UpdateFunctionConfiguration',
+                  'lambda:AddPermission', 'lambda:RemovePermission', 'lambda:TagResource', 'lambda:UntagResource',
+                  'lambda:PutFunctionEventInvokeConfig', 'lambda:UpdateFunctionEventInvokeConfig', 'lambda:DeleteFunctionEventInvokeConfig',
+                  'lambda:PutFunctionConcurrency', 'lambda:DeleteFunctionConcurrency']
+                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:clinicpluz-staging-*
+              - Effect: Allow
+                Action: ['iam:GetRole', 'iam:GetRolePolicy', 'iam:ListRolePolicies', 'iam:ListAttachedRolePolicies', 'iam:CreateRole', 'iam:DeleteRole',
+                  'iam:PutRolePolicy', 'iam:DeleteRolePolicy', 'iam:UpdateAssumeRolePolicy', 'iam:TagRole', 'iam:UntagRole']
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clinicpluz-staging-workflow-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clinicpluz-staging-control-api-*
+              - Effect: Allow
+                Action: ['iam:AttachRolePolicy', 'iam:DetachRolePolicy']
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clinicpluz-staging-workflow-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clinicpluz-staging-control-api-*
+                Condition:
+                  ArnEquals:
+                    'iam:PolicyARN': !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clinicpluz-staging-workflow-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/clinicpluz-staging-control-api-*
+                Condition: { StringEquals: { 'iam:PassedToService': lambda.amazonaws.com } }
+              - Effect: Allow
+                Action: ['apigateway:GET', 'apigateway:POST', 'apigateway:PUT', 'apigateway:PATCH', 'apigateway:DELETE']
+                Resource:
+                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+              - Effect: Allow
+                Action: ['logs:CreateLogGroup', 'logs:PutRetentionPolicy', 'logs:TagResource', 'logs:ListTagsForResource']
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/clinicpluz-staging-*
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: [!Sub 'arn:${AWS::Partition}:s3:::${ClinicBucket}/*', !Sub 'arn:${AWS::Partition}:s3:::${ControlBucket}/control/*']
+              - Effect: Allow
+                Action: cloudfront:CreateInvalidation
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ClinicDistributionId}
+                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ControlDistributionId}
+
+  CheckProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: clinicpluz-staging-check
+      ServiceRole: !GetAtt CheckRole.Arn
+      Artifacts: { Type: CODEPIPELINE }
+      Source: { Type: CODEPIPELINE, BuildSpec: infra/pipeline/buildspec.yml }
+      TimeoutInMinutes: 20
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        EnvironmentVariables: [{ Name: MODE, Value: check }]
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref CheckLogs } }
+  DeployProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: clinicpluz-staging-deploy
+      ServiceRole: !GetAtt DeployRole.Arn
+      Artifacts: { Type: CODEPIPELINE }
+      Source: { Type: CODEPIPELINE, BuildSpec: infra/pipeline/buildspec.yml }
+      TimeoutInMinutes: 30
+      ConcurrentBuildLimit: 1
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        EnvironmentVariables: [{ Name: MODE, Value: deploy }]
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref DeployLogs } }
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codepipeline.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: run
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:GetObjectVersion', 's3:PutObject', 's3:GetBucketVersioning', 's3:GetBucketLocation']
+                Resource: [!GetAtt ArtifactBucket.Arn, !Sub '${ArtifactBucket.Arn}/*']
+              - Effect: Allow
+                Action: ['codebuild:StartBuild', 'codebuild:BatchGetBuilds']
+                Resource: [!GetAtt CheckProject.Arn, !GetAtt DeployProject.Arn]
+              - Effect: Allow
+                Action: ['codeconnections:UseConnection', 'codestar-connections:UseConnection']
+                Resource: !Ref GitHubConnection
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: clinicpluz-staging
+      PipelineType: V2
+      # A newer version replaces one that is still waiting for approval.
+      ExecutionMode: SUPERSEDED
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref ArtifactBucket }
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: '1' }
+              OutputArtifacts: [{ Name: Code }]
+              Configuration:
+                ConnectionArn: !Ref GitHubConnection
+                FullRepositoryId: !Ref Repository
+                BranchName: !Ref Branch
+                OutputArtifactFormat: CODE_ZIP
+        - Name: Check
+          Actions:
+            - Name: TestAndPlan
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: '1' }
+              InputArtifacts: [{ Name: Code }]
+              Configuration: { ProjectName: !Ref CheckProject }
+        - Name: Approve
+          Actions:
+            - Name: YourApproval
+              ActionTypeId: { Category: Approval, Owner: AWS, Provider: Manual, Version: '1' }
+              Configuration: { CustomData: Tests passed. The planned changes are in the TestAndPlan logs. Approve to deploy to ClinicPluz staging. }
+        - Name: Deploy
+          Actions:
+            - Name: DeployStaging
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: '1' }
+              InputArtifacts: [{ Name: Code }]
+              Configuration: { ProjectName: !Ref DeployProject }
+
+Outputs:
+  PipelineUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/codesuite/codepipeline/pipelines/${Pipeline}/view?region=${AWS::Region}
+  ConnectionsUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/codesuite/settings/connections?region=${AWS::Region}
