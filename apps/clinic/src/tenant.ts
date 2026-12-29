@@ -1,4 +1,4 @@
-const RESERVED_SLUGS = new Set(['admin', 'api', 'app', 'control', 'controlpanel', 'staging', 'www']);
+const RESERVED_SLUGS = new Set(['admin', 'api', 'app', 'control', 'controlpanel', 'go', 'staging', 'www']);
 
 export interface ClinicRouteContext {
   slug: string;
@@ -13,6 +13,30 @@ function normalizeHost(value: string | undefined): string | null {
   if (!value) return null;
   const host = value.toLowerCase().replace(/\.$/, '');
   return /^[a-z0-9.-]+$/.test(host) ? host : null;
+}
+
+/**
+ * Invite emails carry one fixed link, /clinic/go/login/#<clinic>.<username>/<one-time password>, because Cognito can only
+ * fill in those two values. This turns it into the clinic's own sign-in address. The part after # never reaches a server.
+ */
+export function clinicLinkFromInvite(pathname: string, hash: string): string | null {
+  if (!/^\/clinic\/go\/login\/?$/.test(pathname)) return null;
+  const match = /^#([a-z0-9-]+)\.([a-z0-9._@+-]{3,128})((?:\/.{8,300})?)$/.exec(hash);
+  return match && validClinicSlug(match[1]) ? `/clinic/${match[1]}/login/#${match[2]}${match[3]}` : null;
+}
+export function inviteFromHash(hash: string): { username: string; oneTimePassword: string } {
+  const match = /^#([a-z0-9._@+-]{3,128})(?:\/(.{8,300}))?$/.exec(hash);
+  if (!match) return { username: '', oneTimePassword: '' };
+  let oneTimePassword = match[2] ?? '';
+  // ClinicPluz makes link-safe passwords; anything else may have been escaped by the mail app or browser.
+  if (!/^[A-Za-z0-9_-]*$/.test(oneTimePassword)) { try { oneTimePassword = decodeURIComponent(oneTimePassword); } catch { /* use it as it came */ } }
+  return { username: match[1], oneTimePassword };
+}
+/** The email shows the full account name, "clinic.username". Both forms sign in. */
+export function shortUsername(value: string, slug: string): string {
+  const typed = value.trim();
+  const rest = typed.toLowerCase().startsWith(`${slug}.`) ? typed.slice(slug.length + 1) : typed;
+  return rest.length >= 3 ? rest : typed;
 }
 
 /** The URL selects a clinic context. It never grants access to that clinic. */

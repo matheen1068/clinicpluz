@@ -99,7 +99,7 @@ export interface AppConfig {
   allowedOperatorSubs: ReadonlySet<string>; cursorSigningKey: string; now?: () => Date;
 }
 
-const RESERVED = new Set(['admin', 'api', 'app', 'control', 'controlpanel', 'staging', 'www']);
+const RESERVED = new Set(['admin', 'api', 'app', 'control', 'controlpanel', 'go', 'staging', 'www']);
 const SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const USERNAME = /^[a-z0-9._@+-]{3,128}$/;
 const COGNITO_USERNAME = /^[A-Za-z0-9._@+-]{3,128}$/;

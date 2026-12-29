@@ -540,7 +540,8 @@ export class LambdaDeletionStarter implements DeletionStarter {
 }
 
 function temporaryPassword(): string {
-  const sets = ['abcdefghjkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#%*+=?'];
+  // Only characters that survive inside a link: the invite email carries this in its button, never as text.
+  const sets = ['abcdefghjkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '-_'];
   const all = sets.join('');
   const chars = Array.from({ length: 20 }, (_, index) => { const set = sets[index] ?? all; return set[randomInt(set.length)]; });
   for (let i = chars.length - 1; i > 0; i -= 1) { const j = randomInt(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
@@ -563,6 +564,7 @@ export class CognitoStaffLookup implements StaffIdentity {
     try {
       const created = await this.client.send(new AdminCreateUserCommand({
         UserPoolId: this.userPoolId, Username: cognitoUsername, DesiredDeliveryMediums: ['EMAIL'],
+        TemporaryPassword: temporaryPassword(),
         UserAttributes: [{ Name: 'email', Value: email }, { Name: 'email_verified', Value: 'true' }],
       }));
       const sub = created.User?.Attributes?.find((attribute) => attribute.Name === 'sub')?.Value;
@@ -579,6 +581,7 @@ export class CognitoStaffLookup implements StaffIdentity {
       if (user.UserStatus !== 'FORCE_CHANGE_PASSWORD') return false;
       await this.client.send(new AdminCreateUserCommand({
         UserPoolId: this.userPoolId, Username: cognitoUsername, MessageAction: 'RESEND', DesiredDeliveryMediums: ['EMAIL'],
+        TemporaryPassword: temporaryPassword(),
       }));
       return true;
     } catch (error) {
@@ -603,7 +606,7 @@ export class CognitoStaffLookup implements StaffIdentity {
       UserAttributes: [{ Name: 'email', Value: email }, { Name: 'email_verified', Value: 'true' }] }));
   }
   async resetPassword(cognitoUsername: string): Promise<boolean> {
-    // The old password stops working at once; the resend then emails a new temporary one that Cognito generates.
+    // The old password stops working at once; the resend then emails a link with a new one-time password.
     await this.client.send(new AdminSetUserPasswordCommand({ UserPoolId: this.userPoolId, Username: cognitoUsername,
       Password: temporaryPassword(), Permanent: false }));
     return this.resendInvite(cognitoUsername);

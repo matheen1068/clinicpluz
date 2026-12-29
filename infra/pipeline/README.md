@@ -7,3 +7,5 @@ Push to `staging`, then CodePipeline runs: tests and planned changes, your appro
 3. The first run fails because GitHub was not connected yet. Press **Release change**.
 
 What it cannot do: change tables, buckets, login pools or secrets, read a patient record, or deploy the auth stack. A release that touches those stops at the check and says to use CloudShell. It can edit the permissions of the staging functions' own roles, which is why the approval matters: read the plan before approving.
+
+The login service and its emails are deployed separately from CloudShell, after the clinic app and control panel are live: `bash scripts/deploy-login.sh`. The email designs are in `services/clinic-auth-aws/template.yaml`.

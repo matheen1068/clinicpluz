@@ -28,7 +28,7 @@ export function InviteDialog({ slug, role: first = 'doctor', onClose, onDone }: 
   return <Dialog title={`Invite someone to ${overview.clinics.find((item) => item.slug === slug)?.displayName ?? slug}`} onClose={onClose}><form onSubmit={submit} noValidate>
     <TextField label="Full name" value={name} onChange={setName} error={checked ? bad.name : ''} hint="For a doctor, write it as it should print, such as Dr Ravi Kumar." />
     <RoleSelect value={role} onChange={setRole} />
-    <TextField label="Email" type="email" value={email} onChange={setEmail} error={checked ? bad.email : ''} hint="A temporary password goes here. They choose their own at first sign-in." />
+    <TextField label="Email" type="email" value={email} onChange={setEmail} error={checked ? bad.email : ''} hint="They get a link here to choose their own password." />
     <TextField label="Username" type="code" value={username} onChange={(value) => setTyped(value.toLowerCase())} error={checked ? bad.username : ''} hint="What they type to sign in. It cannot be changed later." />
     {error && <Notice tone="bad">{error}</Notice>}
     <footer><button type="button" className="quiet" onClick={onClose}>Cancel</button><button className="primary" disabled={!!busy}>{busy ? 'Sending…' : 'Send invite'}</button></footer>
@@ -59,8 +59,8 @@ export function PersonDialog({ person, login: known, onClose, onDone }: { person
     <p>Visits and bills they worked on stay in the clinic. The username <code>{person.username}</code> is never given to anyone else.</p>
     <p>If they may come back, turn their access off instead.</p></Confirm>;
   if (asking === 'reset') return <Confirm title={`Reset the password of ${person.displayName}?`} action="Reset password" onClose={() => setAsking(null)}
-    work={async () => { const { sent } = await api.resetPassword(person); await onDone(); say(sent ? `New temporary password sent to ${login?.email ?? person.displayName}` : 'Password reset, but the email was not sent. Use "Send invite again".'); onClose(); }}>
-    <p>Their current password stops working. A temporary one goes to <strong>{login?.email ?? 'their email'}</strong>, and they choose a new one when they sign in.</p></Confirm>;
+    work={async () => { const { sent } = await api.resetPassword(person); await onDone(); say(sent ? `Password link sent to ${login?.email ?? person.displayName}` : 'Password reset, but the email was not sent. Use "Send invite again".'); onClose(); }}>
+    <p>Their current password stops working. A link goes to <strong>{login?.email ?? 'their email'}</strong>, where they choose a new one.</p></Confirm>;
   return <Dialog title={person.displayName} onClose={onClose}>
     <dl className="facts"><div><dt>Clinic</dt><dd><a href={`#/clinics/${person.clinicSlug}`} onClick={onClose}>{clinic?.displayName ?? person.clinicSlug}</a></dd></div>
       <div><dt>Username</dt><dd><code>{person.username}</code></dd></div>

@@ -40,7 +40,7 @@ export default function AddClinic() {
           <TextField label="Web name" type="code" value={slug} onChange={(value) => setSlug(value.toLowerCase())} error={show('slug')} hint="Part of its sign-in address. Cannot be changed later." /></div></fieldset>
       <fieldset><legend>Features</legend>{FEATURES.map((item) => <Switch key={item.id} label={item.name} detail={item.does} checked={isOn(modules, item.id)} onChange={(on) => setModules(setFeature(modules, item.id, on))} />)}</fieldset>
       <fieldset><legend>Its admin</legend><TextField label="Full name" value={admin} onChange={setAdmin} error={show('admin')} />
-        <div className="pair"><TextField label="Email" type="email" value={email} onChange={setEmail} error={show('email')} hint="The temporary password goes here." />
+        <div className="pair"><TextField label="Email" type="email" value={email} onChange={setEmail} error={show('email')} hint="They get a link here to choose their password." />
           <TextField label="Username" type="code" value={username} onChange={(value) => setUser(value.toLowerCase())} error={show('username')} hint="What they type to sign in." /></div></fieldset>
       <Switch label="Open the clinic now" detail="Turn off to finish preparing first and open it later." checked={open} onChange={setOpen} />
       {error && <Notice tone="bad">{error}</Notice>}

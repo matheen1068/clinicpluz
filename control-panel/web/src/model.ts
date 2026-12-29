@@ -84,7 +84,7 @@ export function suggestUsername(name: string): string {
   return joined.length >= 3 ? joined : '';
 }
 export const validWebName = (value: string): boolean => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value) && value.length <= 63 &&
-  !['admin', 'api', 'app', 'control', 'controlpanel', 'staging', 'www'].includes(value);
+  !['admin', 'api', 'app', 'control', 'controlpanel', 'go', 'staging', 'www'].includes(value);
 export const validUsername = (value: string): boolean => /^[a-z0-9._@+-]{3,128}$/.test(value);
 export const validEmail = (value: string): boolean => /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/.test(value.trim());
 

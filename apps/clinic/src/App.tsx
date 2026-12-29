@@ -12,7 +12,7 @@ import {
   type ClinicRole,
   type StaffSession,
 } from './api';
-import { resolveClinicContext } from './tenant';
+import { clinicLinkFromInvite, resolveClinicContext, inviteFromHash, shortUsername } from './tenant';
 import Workflow from './Workflow';
 import Consultation from './Consultation';
 import PrescriptionHandoff from './PrescriptionHandoff';
@@ -43,6 +43,12 @@ const ROLE_LABELS: Record<ClinicRole, string> = {
   billing: 'Billing staff',
   pharmacist: 'Pharmacist',
 };
+
+const inviteLink = clinicLinkFromInvite(window.location.pathname, window.location.hash);
+if (inviteLink) window.location.replace(inviteLink);
+const invite = inviteLink ? { username: '', oneTimePassword: '' } : inviteFromHash(window.location.hash);
+// Take the one-time password out of the address bar and history straight away.
+if (invite.username) window.history.replaceState(null, '', window.location.pathname);
 
 const clinicContext = resolveClinicContext(
   window.location.hostname,
@@ -114,23 +120,24 @@ function BrandStory() {
 }
 
 function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: ClinicBootstrap; preview?: boolean; onSuccess: (bootstrap: ClinicBootstrap, session: StaffSession) => void }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [username, setUsername] = useState(invite.username);
+  const [password, setPassword] = useState(invite.oneTimePassword);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [view, setView] = useState<'signin' | 'new-password' | 'forgot' | 'reset'>('signin');
+  const [view, setView] = useState<'signin' | 'new-password' | 'forgot' | 'reset'>(invite.oneTimePassword ? 'new-password' : 'signin');
   const [newPassword, setNewPasswordValue] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetCode, setResetCode] = useState('');
-  const [info, setInfo] = useState('');
+  const [fromInvite, setFromInvite] = useState(!!invite.oneTimePassword);
+  const [info, setInfo] = useState(invite.oneTimePassword ? 'Welcome! Choose your own password to start using ClinicPluz.' : '');
   const PASSWORD_RULE = 'At least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol.';
 
   function describeFailure(caught: unknown, fallback: string): string {
     if (caught instanceof ApiError && caught.code === 'weak_password') return `That password is too weak. ${PASSWORD_RULE}`;
     if (caught instanceof ApiError && caught.code === 'invalid_code') return 'That code is wrong or has expired. Check the latest email, or request a new code.';
     if (caught instanceof ApiError && caught.code === 'not_pending') return 'This account already has a password. Sign in, or use “Forgot password”.';
-    if (caught instanceof ApiError && caught.status === 401) return 'Username or temporary password is incorrect.';
+    if (caught instanceof ApiError && caught.status === 401) return fromInvite ? 'This link has expired or was already used. Ask your clinic admin to send you a new one.' : 'Username or temporary password is incorrect.';
     if (caught instanceof ApiError && caught.status === 403) return 'This page expired. Refresh and try again.';
     if (caught instanceof ApiError && caught.status === 429) return 'Too many attempts. Please wait a few minutes and try again.';
     return fallback;
@@ -153,7 +160,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
     setError(''); setBusy(true);
     try {
       const verifiedBootstrap = preview ? await getClinicBootstrap(clinicSlug) : bootstrap;
-      const result = await setNewPassword(clinicSlug, username.trim(), password, newPassword, verifiedBootstrap.csrfToken);
+      const result = await setNewPassword(clinicSlug, shortUsername(username, clinicSlug), password, newPassword, verifiedBootstrap.csrfToken);
       await finishSignIn(result, verifiedBootstrap);
     } catch (caught) {
       setError(describeFailure(caught, 'Could not set your password right now. Please try again.'));
@@ -166,7 +173,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
     setError(''); setBusy(true);
     try {
       const verifiedBootstrap = preview ? await getClinicBootstrap(clinicSlug) : bootstrap;
-      await requestPasswordReset(clinicSlug, username.trim(), verifiedBootstrap.csrfToken);
+      await requestPasswordReset(clinicSlug, shortUsername(username, clinicSlug), verifiedBootstrap.csrfToken);
       setInfo('If that username has access to this clinic, a 6-digit code was emailed to it.');
       setView('reset');
     } catch (caught) {
@@ -181,7 +188,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
     setError(''); setBusy(true);
     try {
       const verifiedBootstrap = preview ? await getClinicBootstrap(clinicSlug) : bootstrap;
-      await confirmPasswordReset(clinicSlug, username.trim(), resetCode.trim(), newPassword, verifiedBootstrap.csrfToken);
+      await confirmPasswordReset(clinicSlug, shortUsername(username, clinicSlug), resetCode.trim(), newPassword, verifiedBootstrap.csrfToken);
       setNewPasswordValue(''); setConfirmPassword(''); setResetCode(''); setPassword('');
       setInfo('Password changed. Sign in with your new password.');
       setView('signin');
@@ -198,7 +205,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
     try {
       const verifiedBootstrap = preview ? await getClinicBootstrap(clinicSlug) : bootstrap;
       if (verifiedBootstrap.clinic.slug !== clinicSlug) throw new ApiError(null, 'Clinic mismatch');
-      const result = await signIn(clinicSlug, username.trim(), password, verifiedBootstrap.csrfToken);
+      const result = await signIn(clinicSlug, shortUsername(username, clinicSlug), password, verifiedBootstrap.csrfToken);
       const confirmed = await getStaffSession(clinicSlug);
       if (!confirmed || result.clinicSlug !== clinicSlug || confirmed.clinicSlug !== clinicSlug ||
           confirmed.user.id !== result.user.id) {
@@ -236,7 +243,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
         {!preview && <span className="identity-check" title="Clinic verified by service" aria-label="Clinic verified by service">✓</span>}
       </div>
       {view === 'new-password' && <>
-        <div className="form-heading"><span className="eyebrow">FIRST SIGN-IN</span><h2>Choose your password</h2><p>{info}</p></div>
+        <div className="form-heading"><span className="eyebrow">FIRST SIGN-IN</span><h2>Choose your password</h2><p>{info}</p>{fromInvite && <p>Your username is <strong>{shortUsername(username, clinicSlug ?? '')}</strong>. You need it every time you sign in.</p>}</div>
         <form onSubmit={handleNewPassword} className="login-form" aria-busy={busy}>
           <div className="field"><label htmlFor="new-password">New password</label><input id="new-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPasswordValue(event.target.value)} minLength={12} required disabled={busy} /></div>
           <div className="field"><label htmlFor="confirm-password">Confirm new password</label><input id="confirm-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} required disabled={busy} /><small>{PASSWORD_RULE}</small></div>
@@ -244,6 +251,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save password and sign in'}{!busy && <ArrowIcon />}</button>
         </form>
+        <p className="help-note"><button type="button" className="link-button" onClick={() => { setView('signin'); setFromInvite(false); setPassword(''); setError(''); setInfo(''); }}>Already have a password? Sign in</button></p>
       </>}
       {view === 'forgot' && <>
         <div className="form-heading"><span className="eyebrow">PASSWORD HELP</span><h2>Forgot your password?</h2><p>Enter your username. We email a 6-digit code to the address on your account.</p></div>
@@ -279,7 +287,7 @@ function SignInForm({ bootstrap, preview = false, onSuccess }: { bootstrap: Clin
         {error && <p className="form-error" role="alert">{error}</p>}
         <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in to your clinic'}{!busy && <ArrowIcon />}</button>
       </form>
-      <p className="help-note"><button type="button" className="link-button" onClick={() => { setView('forgot'); setError(''); setInfo(''); }}>Forgot password?</button> · New here? Use the temporary password from your invite email.</p>
+      <p className="help-note"><button type="button" className="link-button" onClick={() => { setView('forgot'); setError(''); setInfo(''); }}>Forgot password?</button> · New here? Use the button in your invite email.</p>
       </>}
     </>
   );

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveClinicContext } from './tenant.ts';
+import { clinicLinkFromInvite, resolveClinicContext, inviteFromHash, shortUsername } from './tenant.ts';
 
 test('owned-domain login resolves exactly one clinic label', () => {
   assert.deepEqual(resolveClinicContext('goodwell.clinicpluz.com', '/login/', 'clinicpluz.com', undefined, false),
@@ -42,4 +42,18 @@ test('reserved and malformed clinic names fail closed in every mode', () => {
   }
   assert.equal(resolveClinicContext('admin.clinicpluz.com', '/login/', 'clinicpluz.com', undefined, false), null);
   assert.equal(resolveClinicContext('clinicpluz.com', '/login/', 'clinicpluz.com', undefined, false), null);
+});
+
+test('an invite link opens the right clinic with the username ready', () => {
+  const go = '/clinic/go/login/';
+  assert.equal(clinicLinkFromInvite(go, '#apollo-adyar.mike'), '/clinic/apollo-adyar/login/#mike');
+  assert.equal(clinicLinkFromInvite(go, '#city.a.b_c'), '/clinic/city/login/#a.b_c');
+  for (const bad of ['', '#mike', '#admin.mike', '#//evil.com', '#a/b.mike', '#city.<script>', '#go.mike', '#city.mike/short']) assert.equal(clinicLinkFromInvite(go, bad), null, bad);
+  assert.equal(clinicLinkFromInvite('/clinic/city/login/', '#city.mike'), null);
+  assert.equal(clinicLinkFromInvite(go, '#city.mike/Ab3-xyzXYZ_9'), '/clinic/city/login/#mike/Ab3-xyzXYZ_9');
+  assert.deepEqual(inviteFromHash('#mike/Ab3-xyzXYZ_9'), { username: 'mike', oneTimePassword: 'Ab3-xyzXYZ_9' });
+  assert.deepEqual(inviteFromHash('#mike'), { username: 'mike', oneTimePassword: '' });
+  assert.equal(inviteFromHash('#mike/FYeK:7r%22.67L.').oneTimePassword, 'FYeK:7r".67L.'); assert.equal(inviteFromHash('#mike/abc%zz1234').oneTimePassword, 'abc%zz1234');
+  assert.equal(inviteFromHash('#<b>').username, '');
+  assert.equal(shortUsername(' Apollo-Adyar.mike ', 'apollo-adyar'), 'mike'); assert.equal(shortUsername('mike', 'apollo-adyar'), 'mike');
 });
