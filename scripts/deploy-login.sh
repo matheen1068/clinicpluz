@@ -10,6 +10,8 @@ ORIGIN=https://dpq5w4kpcyvb4.cloudfront.net
 CHECK_ONLY=${1:-}
 # CloudShell sets AWS_REGION itself and it beats AWS_DEFAULT_REGION, so set both and also name it per command.
 export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION AWS_PAGER="" PATH="$HOME/.local/bin:$PATH"
+# CloudShell keeps only 1 GB in the home folder, so downloads go to temporary space.
+export npm_config_cache=/tmp/npm-cache
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 STEP=start
 trap 'echo; echo "FAILED at: $STEP. Copy the lines above into the chat."' ERR
